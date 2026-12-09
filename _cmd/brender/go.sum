@@ -60,8 +60,8 @@ github.com/tklauser/numcpus v0.11.0 h1:nSTwhKH5e1dMNsCdVBukSZrURJRoHbSEQjdEbY+9R
 github.com/tklauser/numcpus v0.11.0/go.mod h1:z+LwcLq54uWZTX0u/bGobaV34u6V7KNlTZejzM6/3MQ=
 github.com/wailsapp/wails/v3 v3.0.0 h1:lBe89kFu23bVz1dc1H9v0srkHQgWsy7BAKpH4sLQuDw=
 github.com/wailsapp/wails/v3 v3.0.0/go.mod h1:U3p3/QfSer2XxXM3XWhwis9O7LvvuNKN/AcGoEFD+K8=
-github.com/wenteasy/log v0.4.0 h1:EUpfyrbWhnJww6JePOKf5vPWrWzo0BlMT6wj+1KxIFo=
-github.com/wenteasy/log v0.4.0/go.mod h1:RLWYNT1JF1QFeep67J1y6aJptZQLtph647dysVu9EKA=
+github.com/wenteasy/log v0.4.1 h1:HQonImGdEbOPPb31gahv/QtB5cauptYldZUjVGdFG+A=
+github.com/wenteasy/log v0.4.1/go.mod h1:RLWYNT1JF1QFeep67J1y6aJptZQLtph647dysVu9EKA=
 github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
 golang.org/x/crypto v0.57.0 h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=
