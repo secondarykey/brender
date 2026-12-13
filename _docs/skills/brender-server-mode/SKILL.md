@@ -80,7 +80,7 @@ export const isWails = () => Boolean(window._wails) && !window.__brender_server_
 `isWails()` は**見た目の分かれ道**（ウィンドウ操作・ダイアログ・イベントの受け方・別ウィンドウかタブか）にだけ使う。API ラッパーはモードに関係なくバインディングを呼ぶ。
 
 **ブラウザの呼び出し口**: `_client.js` がサーバモードのとき `@wailsio/runtime` の `setTransport()` で呼び出しを差し替え、`POST /wails/runtime` に送る。401 なら `window.location.reload()` でログイン画面へ。チャンク送信は使わない。
-`@wailsio/runtime` は `latest` のまま（npm のリリースは Go 側の版と一致しないため固定しない。Skill `wails3`）。runtime を上げたときは `setTransport` / `clientId` の口が変わっていないかを見る。
+`@wailsio/runtime` は Go 側（`_cmd/brender/go.mod` の `github.com/wailsapp/wails/v3`）と同じ版に `--save-exact` で固定する（今は 3.0.0。正式版から npm にも同じ版が出ている。`latest` は lock があると上がらない。手順は Skill `wails3` の `references/advanced.md`）。runtime を上げたときは `setTransport` / `clientId` の口が変わっていないかを見る。
 
 ### サービスのメソッドの追加手順
 
