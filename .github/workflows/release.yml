@@ -205,6 +205,9 @@ jobs:
         tag_name: ${{ needs.tag.outputs.tag }}
         name: Release ${{ needs.tag.outputs.tag }}
         files: ./all-zips/*.zip
+        # リリースノートの先頭に、マージした PR の本文を入れる(その下に GitHub が作る変更の一覧が続く)。
+        # 手で動かした(workflow_dispatch)ときは PR が無いので、一覧だけになる
+        body: ${{ github.event.pull_request.body }}
         generate_release_notes: true
         draft: true
         prerelease: false
