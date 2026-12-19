@@ -25,7 +25,8 @@ function TitleBar() {
       EnvironmentApi.getVersion(),
       EnvironmentApi.get(),
     ]).then(([v, env]) => {
-      if (v.dev) setDevVersion(`${v.version}+DEV`)
+      // リリースでないビルド（+DEV・+Local）だけ、タイトルバーに版を出す。印は Go 側で付いている
+      if (v.label) setDevVersion(v.version)
       if (env && env.server) {
         const host = env.server_host || '0.0.0.0'
         const port = env.server_port || 8080

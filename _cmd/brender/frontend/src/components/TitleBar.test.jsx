@@ -40,9 +40,9 @@ describe('TitleBar', () => {
     expect(screen.getByTitle('Close')).toBeInTheDocument()
   })
 
-  it('shows DEV version when dev flag is true', async () => {
+  it('shows the version when the build has a label (DEV / Local)', async () => {
     const { EnvironmentApi } = await import('../lib/api')
-    EnvironmentApi.getVersion.mockResolvedValueOnce({ version: '0.2.0', dev: true })
+    EnvironmentApi.getVersion.mockResolvedValueOnce({ version: '0.2.0+DEV', label: 'DEV', dev: true })
     EnvironmentApi.get.mockResolvedValueOnce({ server: false })
 
     await renderWithI18n(<TitleBar />)

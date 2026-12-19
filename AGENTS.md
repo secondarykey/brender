@@ -36,30 +36,42 @@ wails3 generate bindings   # Regenerate Go<->JS bindings after adding/changing s
 bin/brender.exe --background  # ウィンドウを出さずに起動（サーバモードでブラウザから使う。もう一度起動するとウィンドウが出る）
 ```
 
-dev 実行（`-tags production` なし）では、画面とログの版を `version` の patch を 1 つ上げたものにする（画面は後ろに `+DEV`。例: `version` が 0.4.0 なら `0.4.1+DEV`）。`version` は出した版を指していて、dev で動かしているのはその次の版の作業中のため。計算は `services.RunVersion`（`_cmd/brender` はモジュール名が `main` で main パッケージのテストが動かないので services に置く）。
+版の表示は、ビルドのときに `_cmd/build.go ldflags` が埋め込む（`build/<OS>/Taskfile.yml` の `BUILD_INFO`。main.go の `displayVersion()`）。`wails3 dev` は「次の版+DEV」、`build.go install`（`wails3 build LOCAL=true`）は「次の版+Local」、リリース（素の `wails3 build`・CI）は `version` のまま。次の版は `v`+`version` のタグがあれば patch +1、無ければ `version` のまま（minor を上げてまだ出していないときに +1 しない）。印のあるビルド（`VersionInfo.label` が空でない）だけ、タイトルバーに版を出す。コミットはログにだけ出す。`isDev`（`-tags production` の有無）は DevTools・ログの出し方にだけ使う。
 
-#### ローカルデプロイ（`local:deploy` / `local:install`、任意）
+#### 版上げ・インストール・配布物（`_cmd/build.go`）
 
-`_cmd/brender/Taskfile.local.yml`（**git 管理外**。各自が作る）を置くと、次のタスクが使える。
-`Taskfile.yml` が `optional: true` で include しているので、ファイルが無ければ何も起きない（worktree には無いので、使うならメインのチェックアウトから写す）。中身は Skill `wails3` の `references/local-deploy.md` の標準テンプレート（`APP_NAME` は `brender`、製品名は `brender`。CI がタグを打つので `TAG_VERSION` の既定は `"false"`）。
-
-- `local:deploy`: パッチの自動 bump → バージョン・アプリ情報の反映 → `wails3 build` → ビルド情報だけのコミット → 起動中の brender を止めて `bin/*` を常用の場所へコピー。**タグは打たない**（`TAG_VERSION` が `"false"` なので。`TAG_VERSION=true` を渡すと打つ）
-- `local:install`: `wails3 build` → 起動中の brender を止めて `bin/*` を常用の場所へコピー。版上げ・ビルド情報の反映・コミットはしない（焼き込まれるのは `build/config.yml` などに今ある版。build 中の `npm install` が `package-lock.json` を変えたら、その変更は手元に残る）
-- `local:build-info`: バージョン・アプリ情報の反映だけ
-- brender だけの追加（テンプレートには無い `build-tool`）: deploy・install は `wails3 build` のあとに CLI の brender-tool も `bin/` へビルドし（release.yml と同じく `CGO_ENABLED=0`・`-X main.version=` に `version` の値）、デスクトップアプリと一緒にコピーする。止めるのは brender だけなので、brender-tool を動かしたままだとコピーが失敗する
+版上げ・ビルド情報の反映・インストール・配布物づくりは `_cmd/build.go` 1 本でやる（wails3 スキルの標準）。wails3・npm・git はここから呼ぶ。リポジトリルートで動かす。
 
 ```bash
-cd _cmd/brender
-wails3 task local:deploy                           # Taskfile.local.yml の DEPLOY_DEST へ
-wails3 task local:deploy DEPLOY_DEST="D:/tmp/app"  # コピー先を指定
-wails3 task local:install                          # ビルドして入れるだけ（版上げ・コミットなし）
-wails3 task local:build-info                       # ビルド情報の反映だけ
-go run _cmd/version.go -auto                       # （リポジトリルートで）v+現在の版のタグがあれば patch を上げる
+go run ./_cmd/build.go version                 # 今の版（-next で次の版、-all でタグの有無と versionup で上がる先）
+go run ./_cmd/build.go versionup               # 版を上げ、ビルド情報を反映してコミット（v+今の版のタグがあれば patch +1）
+go run ./_cmd/build.go versionup minor         # minor を上げる（major・X.Y.Z も書ける。patch は引数なしと同じ）
+go run ./_cmd/build.go sync                    # 版を上げずにビルド情報を反映（コミットしない）
+go run ./_cmd/build.go check                   # ビルド情報が version にそろっているか（CI がタグの前に使う）
+go run ./_cmd/build.go install                 # ビルド → 起動中の brender・brender-tool を止める → コピー
+go run ./_cmd/build.go install -dest D:/tmp/a  # コピー先をその場で変える
+go run ./_cmd/build.go dist                    # 配布物の zip を dist/ に作る（CI の release.yml が呼ぶ）
+go run ./_cmd/build.go audit                   # npm audit fix をして package.json・lock だけをコミット（-check は見るだけ）
 ```
 
-- **タグは CI だけが打つ**: `main` への PR マージで versionup.yml が `v`+版のタグを打つ（そのタグが無ければ版はそのまま、あれば patch を上げてから）。release.yml がそのタグでビルドする。手元の deploy で上げた版は、マージ後にそのまま CI のリリースの版になる
-- **版上げは「`v`+今の版のタグがある = CI がリリース済み」のときだけ**: CI のリリース前に deploy を繰り返しても版は変わらない。リリース後に `git fetch --tags` しておくと、次の deploy で patch が上がる
-- deploy・install はアプリを起動していなくても通る（停止に `ignore_error: true`）
+- **版の正**は `_cmd/brender/version`。`versionup`・`sync` が `build/config.yml`・`frontend/package.json`・`package-lock.json`（版の 2 か所だけ）に写し、`wails3 update build-assets` で各 OS のファイル（info.json・Info.plist など）を作り直す。build-assets がビルド情報でないファイル（`build/Taskfile.yml` など）を書き換えたら元に戻す
+- `versionup` は GitHub のタグを取ってから版を決め、ビルド情報のファイルだけをコミットする。ビルド情報のファイルに記録していない変更があれば止まる。**タグは打たない**（CI が打つ）
+- 版を上げるのはリリースを決める人だけでよい。版を上げない PR はマージしても何も起きない
+- `install` は `wails3 build LOCAL=true` → brender-tool の `go build`（`CGO_ENABLED=0`・`-X main.version=`）→ 起動中のものを止める → `bin/*` をコピー。版は上げない
+- `dist` は brender（macOS は universal の .app）と brender-tool を作り、`dist/brender-<版>_<OS>_<ARCH>.zip` にする。CI と手元で同じ手順
+- `package-lock.json` は `wails3 build`（中の npm install）が書き換えることがある。`versionup`・`audit` は lock に記録していない変更があると止まるので、意図した変更ならコミット、ビルドで書き換わっただけなら `git checkout -- <パス>` で戻す。依存の脆弱性の修正は `audit` でやる（そのコミットだけに lock の変更が入る）
+- 個人の値は Git 管理外の `_cmd/local.env` に書く（`DEPLOY_DEST=D:/Program Files/brender`。アプリごとなら `DEPLOY_DEST_BRENDER=`）。worktree ではメインのチェックアウトのものを読む
+- アプリ・追加の exe・CI がタグを打つかは、`build.go` の先頭の表（★）で決める
+
+#### リリース（`.github/workflows/release.yml`）
+
+`main` への PR をマージすると release.yml が動く。
+
+- 版が上がっている（`v`+版のタグがまだ無い）→ `build.go check` でビルド情報を確かめてから、そのタグを打つ。PR に `release` のラベルが無ければタグだけ
+- `release` のラベルがある → 続けて `build.go dist` で配布物を作り、リリースの下書きを作る
+- 版が上がっていない → 何もしない。`release` のラベルがあるのに版が上がっていないときはエラーにする
+- 打ってあるタグをあとからリリースするときは、Actions の画面で Release を選び、タグを指定して動かす（workflow_dispatch）
+- タグもリリースも `GITHUB_TOKEN` で作る（同じワークフローの中でビルドまで動かすので PAT は要らない）
 
 The DB is stored at `~/.brender/brender.db` (SQLite, created automatically on first run). パスは `~/.brender/brender.ini` の `db_path` で上書き可（[起動設定ファイル](#起動設定ファイル-config-brenderini) 参照）。`model.Init` は DSN に `_pragma=journal_mode(WAL)` / `synchronous(NORMAL)` を付与し、サーバモードの同時アクセス時の `database is locked` を避ける（glebarez ドライバは接続ごとに `busy_timeout=5000ms` を既定で適用）。WAL 有効時は `brender.db-wal` / `-shm` が併設される。
 
@@ -141,7 +153,7 @@ Services are registered in `_cmd/brender/main.go`（`main/services` としてimp
 `services.Blender.OpenFile(installID, filePath)` — Blender を GUI モードで起動（`-b` なし、`cmd.Start()` で非同期）。
 
 ### wails3バージョンのピン留め (`.github/variables`)
-CI が使う wails3 CLI のバージョンは `.github/variables` の `WAILS_VERSION` 1箇所で固定する。`.github/workflows/release.yml`・`versionup.yml` が `cat .github/variables >> "$GITHUB_ENV"` で読み込む。バージョン整合性チェックはリポジトリ固有のツールを持たず、Skill `wails3`（`references/advanced.md`）の一般化された手順を使う。
+CI が使う wails3 CLI のバージョンは `.github/variables` の `WAILS_VERSION` 1箇所で固定する。`.github/workflows/release.yml` が `cat .github/variables >> "$GITHUB_ENV"` で読み込む。バージョン整合性チェックはリポジトリ固有のツールを持たず、Skill `wails3`（`references/advanced.md`）の一般化された手順を使う。
 
 ## Data Model
 

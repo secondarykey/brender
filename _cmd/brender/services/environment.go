@@ -11,7 +11,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+// AppVersion は画面に出す版（0.5.1+DEV / 0.5.1+Local / 0.5.0。main.go の displayVersion）
 var AppVersion string
+
+// BuildLabel は版の後ろの印（DEV / Local）。空ならリリースのビルド
+var BuildLabel string
+
+// DevMode は wails3 dev で動かしているか
 var DevMode bool
 
 type Environment struct{}
@@ -26,13 +32,15 @@ func (s *Environment) Get(ctx context.Context) (*model.Environment, error) {
 }
 
 type VersionInfo struct {
-	Version string `json:"version"`
+	Version string `json:"version"` // 印まで付けた版
+	Label   string `json:"label"`   // DEV / Local。空ならリリースのビルド
 	Dev     bool   `json:"dev"`
 }
 
 func (s *Environment) GetVersion(ctx context.Context) VersionInfo {
 	return VersionInfo{
 		Version: AppVersion,
+		Label:   BuildLabel,
 		Dev:     DevMode,
 	}
 }

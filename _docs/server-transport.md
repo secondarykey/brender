@@ -157,6 +157,7 @@ func (t *browserTransport) Stop() error {
     npm のリリースは Go の側に追従しないので、**固定せず `latest` のまま使う**(Skill `wails3` の方針。一度 beta.16 に固定したが戻した。2026-10-19)。
     ブラウザの呼び出しは自前の `setTransport` の実装で送り、サーバは `object` しか読まないので、版がずれる心配はウィンドウと同じ。
     runtime を上げたときは `setTransport` / `clientId` の口が変わっていないかだけ見る。
+    (2026-12-13 追記:Go の側が v3.0.0 になり npm にも同じ版が出たので、`3.0.0` に固定した。`latest` は lock があると上がらず beta.16 のまま止まっていた。今の決まりは Skill `brender-server-mode`)
     (Go の側は今は beta.26。`Window` / `Dialogs` を使う画面(`TitleBar.jsx` とダイアログの9ファイル)はブラウザでは断られるので、見た目の分かれ道として残す)
 
 ## 未決事項
