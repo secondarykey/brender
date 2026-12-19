@@ -38,27 +38,44 @@ bin/brender.exe --background  # ウィンドウを出さずに起動（サーバ
 
 dev 実行（`-tags production` なし）では、画面とログの版を `version` の patch を 1 つ上げたものにする（画面は後ろに `+DEV`。例: `version` が 0.4.0 なら `0.4.1+DEV`）。`version` は出した版を指していて、dev で動かしているのはその次の版の作業中のため。計算は `services.RunVersion`（`_cmd/brender` はモジュール名が `main` で main パッケージのテストが動かないので services に置く）。
 
+#### 版上げ・リリース（`version`）
+
+版は手元で上げ、リリースするかは PR で決める。CI（`.github/workflows/release.yml`）は版を上げない。
+
+- `wails3 task version`（`_cmd/brender` で）: GitHub のタグを取ってくる → `v`+今の版のタグがあれば patch を上げる → バージョン・アプリ情報の反映（`build-info`）→ `package-lock.json` の版をそろえる → ビルド情報だけをコミット。ビルド・タグはしない
+- minor・major にするときは、リポジトリルートで `go run _cmd/version.go -bump` を先に実行し、そのあと `wails3 task version`
+- `wails3 task build-info`: バージョン・アプリ情報の反映だけ（版上げ・コミットはしない）
+- 版を上げるのはリリースを決める人だけでよい。版を上げない PR はマージしても何も起きない
+
+`main` への PR をマージすると release.yml が動く。
+
+- 版が上がっている（`v`+版のタグがまだ無い）→ そのタグを打つ。PR に `release` のラベルが無ければタグだけ
+- `release` のラベルがある → 続けてビルド（brender と brender-tool）し、リリースの下書きを作る
+- 版が上がっていない → 何もしない。`release` のラベルがあるのに版が上がっていないときはエラーにする
+- 版を上げたのにビルド情報（config.yml・info.json など）に新しい版が入っていないときは、タグを打つ前にエラーにする
+- 打ってあるタグをあとからリリースするときは、Actions の画面で Release を選び、タグを指定して動かす（workflow_dispatch）
+- タグもリリースも `GITHUB_TOKEN` で作る（同じワークフローの中でビルドまで動かすので PAT は要らない）
+
 #### ローカルデプロイ（`local:deploy` / `local:install`、任意）
 
 `_cmd/brender/Taskfile.local.yml`（**git 管理外**。各自が作る）を置くと、次のタスクが使える。
-`Taskfile.yml` が `optional: true` で include しているので、ファイルが無ければ何も起きない（worktree には無いので、使うならメインのチェックアウトから写す）。中身は Skill `wails3` の `references/local-deploy.md` の標準テンプレート（`APP_NAME` は `brender`、製品名は `brender`。CI がタグを打つので `TAG_VERSION` の既定は `"false"`）。
+`Taskfile.yml` が `optional: true` で include しているので、ファイルが無ければ何も起きない（worktree には無いので、使うならメインのチェックアウトから写す）。中身は Skill `wails3` の `references/local-deploy.md` の標準テンプレート（`APP_NAME` は `brender`、製品名は `brender`。CI がタグを打つので `TAG_VERSION` の既定は `"false"`）。版上げ・`build-info`・コミットは `Taskfile.yml` のタスク（`:bump-version` など）を呼ぶ。
 
 - `local:deploy`: パッチの自動 bump → バージョン・アプリ情報の反映 → `wails3 build` → ビルド情報だけのコミット → 起動中の brender を止めて `bin/*` を常用の場所へコピー。**タグは打たない**（`TAG_VERSION` が `"false"` なので。`TAG_VERSION=true` を渡すと打つ）
 - `local:install`: `wails3 build` → 起動中の brender を止めて `bin/*` を常用の場所へコピー。版上げ・ビルド情報の反映・コミットはしない（焼き込まれるのは `build/config.yml` などに今ある版。build 中の `npm install` が `package-lock.json` を変えたら、その変更は手元に残る）
-- `local:build-info`: バージョン・アプリ情報の反映だけ
 - brender だけの追加（テンプレートには無い `build-tool`）: deploy・install は `wails3 build` のあとに CLI の brender-tool も `bin/` へビルドし（release.yml と同じく `CGO_ENABLED=0`・`-X main.version=` に `version` の値）、デスクトップアプリと一緒にコピーする。止めるのは brender だけなので、brender-tool を動かしたままだとコピーが失敗する
 
 ```bash
 cd _cmd/brender
+wails3 task version                                # 版上げ・ビルド情報の反映・コミット（ビルド・タグなし）
 wails3 task local:deploy                           # Taskfile.local.yml の DEPLOY_DEST へ
 wails3 task local:deploy DEPLOY_DEST="D:/tmp/app"  # コピー先を指定
 wails3 task local:install                          # ビルドして入れるだけ（版上げ・コミットなし）
-wails3 task local:build-info                       # ビルド情報の反映だけ
-go run _cmd/version.go -auto                       # （リポジトリルートで）v+現在の版のタグがあれば patch を上げる
+wails3 task build-info                             # ビルド情報の反映だけ
 ```
 
-- **タグは CI だけが打つ**: `main` への PR マージで versionup.yml が `v`+版のタグを打つ（そのタグが無ければ版はそのまま、あれば patch を上げてから）。release.yml がそのタグでビルドする。手元の deploy で上げた版は、マージ後にそのまま CI のリリースの版になる
-- **版上げは「`v`+今の版のタグがある = CI がリリース済み」のときだけ**: CI のリリース前に deploy を繰り返しても版は変わらない。リリース後に `git fetch --tags` しておくと、次の deploy で patch が上がる
+- **タグは CI だけが打つ**: 上の「版上げ・リリース」のとおり。手元の deploy で上げた版は、マージ後にそのままタグの版になる
+- **版上げは「`v`+今の版のタグがある = CI がタグを打った」ときだけ**: タグを打つ前に deploy や version を繰り返しても版は変わらない（`version` はタグを取ってくるが、`local:deploy` は取らないので、先に `git fetch --tags` しておく）
 - deploy・install はアプリを起動していなくても通る（停止に `ignore_error: true`）
 
 The DB is stored at `~/.brender/brender.db` (SQLite, created automatically on first run). パスは `~/.brender/brender.ini` の `db_path` で上書き可（[起動設定ファイル](#起動設定ファイル-config-brenderini) 参照）。`model.Init` は DSN に `_pragma=journal_mode(WAL)` / `synchronous(NORMAL)` を付与し、サーバモードの同時アクセス時の `database is locked` を避ける（glebarez ドライバは接続ごとに `busy_timeout=5000ms` を既定で適用）。WAL 有効時は `brender.db-wal` / `-shm` が併設される。
@@ -141,7 +158,7 @@ Services are registered in `_cmd/brender/main.go`（`main/services` としてimp
 `services.Blender.OpenFile(installID, filePath)` — Blender を GUI モードで起動（`-b` なし、`cmd.Start()` で非同期）。
 
 ### wails3バージョンのピン留め (`.github/variables`)
-CI が使う wails3 CLI のバージョンは `.github/variables` の `WAILS_VERSION` 1箇所で固定する。`.github/workflows/release.yml`・`versionup.yml` が `cat .github/variables >> "$GITHUB_ENV"` で読み込む。バージョン整合性チェックはリポジトリ固有のツールを持たず、Skill `wails3`（`references/advanced.md`）の一般化された手順を使う。
+CI が使う wails3 CLI のバージョンは `.github/variables` の `WAILS_VERSION` 1箇所で固定する。`.github/workflows/release.yml` が `cat .github/variables >> "$GITHUB_ENV"` で読み込む。バージョン整合性チェックはリポジトリ固有のツールを持たず、Skill `wails3`（`references/advanced.md`）の一般化された手順を使う。
 
 ## Data Model
 
