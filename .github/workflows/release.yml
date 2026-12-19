@@ -1,6 +1,7 @@
 # リリース:main への PR のマージで、版が上がっていればタグを打つ。PR に release のラベルがあれば、続けてビルドしてリリースの下書きを作る。
 #
-# 版は手元で上げる(_cmd/brender で wails3 task versionup。版上げ・ビルド情報の反映・コミット)。CI では版を上げない。
+# 版は手元で上げる(go run ./_cmd/build.go versionup。版上げ・ビルド情報の反映・コミット)。CI では版を上げない。
+# 版の読み取り・ビルド情報の確かめ・配布物づくりも build.go がやる(手元と CI で同じ手順になる)。
 #   版が上がっている PR       → v+version のタグを打つ(ラベルが無ければタグだけ)
 #   release のラベルがある PR → タグを打ったあと、ビルドしてリリースの下書きを作る
 #   版が上がっていない PR     → 何もしない(docs だけの PR など)
@@ -48,6 +49,13 @@ jobs:
           # マージでできた main のコミット(手で動かしたときは指定したタグ)
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.pull_request.merge_commit_sha }}
 
+      - name: Setup Go
+        # build.go を動かすだけ(標準ライブラリだけなので依存は取ってこない)
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27'
+          cache: false
+
       - name: Decide tag and release
         id: decide
         shell: bash
@@ -69,13 +77,13 @@ jobs:
             exit 0
           fi
 
-          VERSION="$(tr -d '[:space:]' < _cmd/brender/version)"
+          VERSION="$(go run ./_cmd/build.go version)"
           TAG="v$VERSION"
 
           # 版が上がっていない(タグがもうある)なら何もしない
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
             if [ "$HAS_RELEASE_LABEL" = "true" ]; then
-              echo "::error::release のラベルがありますが、$TAG はもうあります。手元で版を上げて(wails3 task versionup)からマージしてください"
+              echo "::error::release のラベルがありますが、$TAG はもうあります。手元で版を上げて(go run ./_cmd/build.go versionup)からマージしてください"
               exit 1
             fi
             echo "::notice::$TAG はもうあるので、タグもリリースも作りません"
@@ -83,20 +91,8 @@ jobs:
             exit 0
           fi
 
-          # ビルド情報が version にそろっているか(手元の build-info を忘れていないか)。CI では作り直さない
-          NG=0
-          for f in \
-            _cmd/brender/build/config.yml \
-            _cmd/brender/build/windows/info.json \
-            _cmd/brender/build/darwin/Info.plist \
-            _cmd/brender/build/linux/nfpm/nfpm.yaml \
-            _cmd/brender/frontend/package.json; do
-            if ! grep -q "$VERSION" "$f"; then
-              echo "::error file=$f::版 $VERSION が入っていません。手元で wails3 task versionup を実行してください"
-              NG=1
-            fi
-          done
-          [ "$NG" = 0 ] || exit 1
+          # ビルド情報が version にそろっているか(手元の versionup・sync を忘れていないか)。CI では作り直さない
+          go run ./_cmd/build.go check
 
           git tag "$TAG"
           git push origin "$TAG"
@@ -147,14 +143,6 @@ jobs:
         with:
           go-version: '1.27'
 
-      - name: Get Go Env
-        shell: bash
-        run: |
-          echo "GOOS=$(go env GOOS)" >> $GITHUB_ENV
-          echo "GOARCH=$(go env GOARCH)" >> $GITHUB_ENV
-          echo "APP_NAME=brender" >> $GITHUB_ENV
-          echo "VERSION=$(cat _cmd/brender/version | xargs)" >> $GITHUB_ENV
-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
@@ -184,76 +172,16 @@ jobs:
           wails3 version
           wails3 doctor
 
-      - name: Build or Package
-        working-directory: ./_cmd/brender
+      # 配布物(brender と brender-tool の zip)を dist/ に作る。macOS は universal の .app(build.go の apps の表)
+      - name: Build distribution
         shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            # universal (arm64 + amd64) の .app を生成する。
-            # `wails3 package` はランナーのネイティブアーキのみのため Intel Mac で動かない。
-            # arm64 専用でよくなったら `wails3 task darwin:package` に変えればよい。
-            # このタスクの最後に codesign:adhoc（`codesign --sign -`）が走る。
-            # Developer ID を用意したら darwin:sign:notarize へ差し替える
-            # （build/darwin/Taskfile.yml の SIGN_IDENTITY / KEYCHAIN_PROFILE を設定）。
-            wails3 task darwin:package:universal
-          else
-            wails3 build
-          fi
-
-      # CLI の brender-tool も同じ zip に入れる。wails3 に依存しないので、ルートのモジュールで go build する。
-      # cgo を使うのは標準ライブラリだけなので CGO_ENABLED=0 で作る（macOS のアーキ違いのビルドも C コンパイラが要らない）。
-      # 版（-version で出る）は _cmd/brender/version を読んだ VERSION を -X で渡す（別モジュールなので go:embed できない）
-      - name: Build brender-tool
-        shell: bash
-        env:
-          CGO_ENABLED: '0'
-        run: |
-          BIN=_cmd/brender/bin
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            # .app と同じく universal にする。lipo でまとめると署名が外れるので、アドホック署名を付け直す
-            # （署名の無い arm64 のバイナリは起動できない）
-            GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o "$BIN/brender-tool-arm64" ./_cmd/brender-tool
-            GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o "$BIN/brender-tool-amd64" ./_cmd/brender-tool
-            lipo -create -output "$BIN/brender-tool" "$BIN/brender-tool-arm64" "$BIN/brender-tool-amd64"
-            rm "$BIN/brender-tool-arm64" "$BIN/brender-tool-amd64"
-            codesign --force --sign - "$BIN/brender-tool"
-          else
-            go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o "$BIN/brender-tool$(go env GOEXE)" ./_cmd/brender-tool
-          fi
-          ls -l "$BIN"
-          "$BIN/brender-tool$(go env GOEXE)" -version
-
-      - name: Archive Build Results
-        shell: bash
-        run: |
-          export GOOS=$(go env GOOS)
-          export GOARCH=$(go env GOARCH)
-          cd ./_cmd/brender/bin
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            ZIP_NAME="brender-${VERSION}_${GOOS}_${GOARCH}.zip"
-            7z a ../../../${ZIP_NAME} ./*
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            # universal ビルドなのでアーキ名はランナーの GOARCH ではなく universal 固定
-            ZIP_NAME="brender-${VERSION}_darwin_universal.zip"
-            # 配布物は .app と brender-tool（bin/ には .app 内へコピーされた生バイナリも残っている）。
-            # zip -r はシンボリックリンクを実体化し拡張属性を落とすためコード署名が壊れる。
-            # .app の圧縮は Apple 推奨の ditto を使う。2 つを置いたフォルダを、親を付けずに包む
-            # （zip の直下に brender.app と brender-tool が並ぶ）
-            STAGE="$(mktemp -d)"
-            ditto brender.app "$STAGE/brender.app"
-            cp -p brender-tool "$STAGE/"
-            ditto -c -k --sequesterRsrc "$STAGE" ../../../${ZIP_NAME}
-          else
-            ZIP_NAME="brender-${VERSION}_${GOOS}_${GOARCH}.zip"
-            zip -r ../../../${ZIP_NAME} ./*
-          fi
-          echo "ZIP_PATH=${ZIP_NAME}" >> $GITHUB_ENV
+        run: go run ./_cmd/build.go dist
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.os }}-asset
-          path: ${{ env.ZIP_PATH }}
+          path: dist/*.zip
 
   release:
 

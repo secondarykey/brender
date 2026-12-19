@@ -11,3 +11,6 @@
 ./plugin
 ./powermate
 ./volumes
+# build.go の個人の値(コピー先など)と配布物
+_cmd/local.env
+/dist/

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,25 @@ var assets embed.FS
 
 //go:embed version
 var appVersion string
+
+var (
+	// _cmd/build.go ldflags が -ldflags -X で埋め込む（build/<OS>/Taskfile.yml）。リリースのビルドでは buildVersion・buildLabel は空
+	buildVersion string // 次の版（v+version のタグがあれば patch +1）。空なら version の版
+	buildLabel   string // 版の後ろに + で付ける印（wails3 dev は DEV、build.go install は Local）
+	buildCommit  string // ビルドしたコミット。ログにだけ出す
+)
+
+// displayVersion は画面・ログに出す版（0.5.1+DEV / 0.5.1+Local / 0.5.0）
+func displayVersion() string {
+	v := strings.TrimSpace(appVersion)
+	if buildVersion != "" {
+		v = buildVersion
+	}
+	if buildLabel != "" {
+		v += "+" + buildLabel
+	}
+	return v
+}
 
 // dbPath は DB のパスを返す。brender.ini の db_path を優先し、未設定なら ~/.brender/brender.db。
 func dbPath() (string, error) {
@@ -123,7 +143,11 @@ func run() error {
 		log.Warnf("startLog: %v", logErr)
 	}
 
-	log.Noticef("= Brender Version: %s", services.RunVersion(appVersion, isDev))
+	if buildCommit != "" {
+		log.Noticef("= Brender Version: %s (%s)", displayVersion(), buildCommit)
+	} else {
+		log.Noticef("= Brender Version: %s", displayVersion())
+	}
 	background := services.HasBackgroundArg(os.Args[1:])
 
 	path, err := dbPath()
@@ -225,7 +249,8 @@ func run() error {
 	}
 
 	dev := app.Env.Info().Debug
-	services.AppVersion = services.RunVersion(appVersion, dev)
+	services.AppVersion = displayVersion()
+	services.BuildLabel = buildLabel
 	services.DevMode = dev
 	if dev {
 		log.Info("Develop Mode")

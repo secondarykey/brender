@@ -5,30 +5,11 @@ includes:
   windows: ./build/windows/Taskfile.yml
   darwin: ./build/darwin/Taskfile.yml
   linux: ./build/linux/Taskfile.yml
-  # 個人用（git 管理外）。あれば local:deploy などが増え、無ければ何も起きない（AGENTS.md 参照）
-  local:
-    taskfile: Taskfile.local.yml
-    optional: true
 
 vars:
   APP_NAME: "brender"
   BIN_DIR: "bin"
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
-  # build-info と wails3 build が書き換える Git 管理下のファイル（_cmd/brender からの相対パス）
-  BUILD_INFO_FILES: >-
-    version
-    build/config.yml
-    build/darwin/Info.plist
-    build/darwin/Info.dev.plist
-    build/darwin/icons.icns
-    build/linux/desktop
-    build/linux/nfpm/nfpm.yaml
-    build/windows/info.json
-    build/windows/icon.ico
-    build/windows/nsis/wails_tools.nsh
-    build/windows/wails.exe.manifest
-    frontend/package.json
-    frontend/package-lock.json
 
 tasks:
   build:
@@ -75,61 +56,3 @@ tasks:
     summary: Builds and runs the Docker image
     cmds:
       - task: common:run:docker
-
-  # 版上げ・ビルド情報の反映・コミットだけをする（ビルド・タグはしない）。リリースするかは PR の release ラベルで決める
-  # （.github/workflows/release.yml）。版を上げるのはリリースを決める人だけでよい（上げない PR はマージしても何も起きない）。
-  #   wails3 task versionup                 # v+今の版のタグがあれば patch を上げる。無ければ今の版のまま反映する
-  #   go run _cmd/version.go -bump        # minor・major にするときは先にこれ（リポジトリルートで）。そのあと wails3 task versionup
-  versionup:
-    desc: Bump version, update build info and commit (no build, no tag).
-    cmds:
-      # タグは CI（release.yml）が打つので、上げる前に GitHub のタグを取ってくる（取らないと、出した版をまた使ってしまう）
-      - git fetch --tags --quiet
-      - task: bump-version
-      - task: build-info
-      - task: sync-lock
-      - task: commit-build-info
-
-  build-info:
-    desc: Propagate version and app info to the build assets.
-    cmds:
-      - task: sync-version
-      # -name / -binaryname は config.yml から読まれず、省略すると空で展開される。
-      # -binaryname は APP_NAME と一致させる。
-      - wails3 update build-assets -name "{{.APP_NAME}}" -binaryname "{{.APP_NAME}}" -config build/config.yml -dir build
-
-  # version ファイル（唯一の正）を config.yml / package.json に反映する。
-  # version.go はリポジトリルートからの相対パスで書かれている。
-  sync-version:
-    internal: true
-    dir: ../..
-    cmds:
-      - go run _cmd/version.go
-
-  # 現在のバージョンのタグがある（= CI がタグを打った版）のに version を上げていないなら patch を 1 つ上げる。
-  # タグが無ければ何も上げない（-bump で minor を上げたあとなど）。
-  bump-version:
-    internal: true
-    dir: ../..
-    cmds:
-      - go run _cmd/version.go -auto
-
-  # package.json の版を package-lock.json にも入れる（ビルドしないとき。wails3 build の npm install でも揃う）
-  sync-lock:
-    internal: true
-    dir: frontend
-    cmds:
-      - npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-
-  # ビルド情報のファイルに変更があればそれだけをコミットする。
-  # パスを指定した git commit はそのファイルだけを対象にするので、
-  # 作業中の他の変更（ステージ済みのものも含む）は巻き込まない。変更が無ければ何もしない。
-  commit-build-info:
-    internal: true
-    cmds:
-      - |
-        if git diff --quiet HEAD -- {{.BUILD_INFO_FILES}}; then
-          echo "build info: no changes"
-        else
-          git commit -m "chore: brender $(< version) のビルド情報を反映する" -m "Glory to mankind." -- {{.BUILD_INFO_FILES}}
-        fi

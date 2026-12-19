@@ -9,8 +9,8 @@ function SystemSettings() {
 
   useEffect(() => {
     EnvironmentApi.getVersion().then(v => {
-      const label = v.dev ? `${v.version}+DEV` : v.version
-      setVersion(label)
+      // 印（+DEV・+Local）は Go 側で付いている
+      setVersion(v.version)
     }).catch(() => {})
     EnvironmentApi.getLicenses().then(setLicenses).catch(() => {})
   }, [])

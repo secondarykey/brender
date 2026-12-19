@@ -36,47 +36,40 @@ wails3 generate bindings   # Regenerate Go<->JS bindings after adding/changing s
 bin/brender.exe --background  # ウィンドウを出さずに起動（サーバモードでブラウザから使う。もう一度起動するとウィンドウが出る）
 ```
 
-dev 実行（`-tags production` なし）では、画面とログの版を `version` の patch を 1 つ上げたものにする（画面は後ろに `+DEV`。例: `version` が 0.4.0 なら `0.4.1+DEV`）。`version` は出した版を指していて、dev で動かしているのはその次の版の作業中のため。計算は `services.RunVersion`（`_cmd/brender` はモジュール名が `main` で main パッケージのテストが動かないので services に置く）。
+版の表示は、ビルドのときに `_cmd/build.go ldflags` が埋め込む（`build/<OS>/Taskfile.yml` の `BUILD_INFO`。main.go の `displayVersion()`）。`wails3 dev` は「次の版+DEV」、`build.go install`（`wails3 build LOCAL=true`）は「次の版+Local」、リリース（素の `wails3 build`・CI）は `version` のまま。次の版は `v`+`version` のタグがあれば patch +1、無ければ `version` のまま（minor を上げてまだ出していないときに +1 しない）。印のあるビルド（`VersionInfo.label` が空でない）だけ、タイトルバーに版を出す。コミットはログにだけ出す。`isDev`（`-tags production` の有無）は DevTools・ログの出し方にだけ使う。
 
-#### 版上げ・リリース（`versionup`）
+#### 版上げ・インストール・配布物（`_cmd/build.go`）
 
-版は手元で上げ、リリースするかは PR で決める。CI（`.github/workflows/release.yml`）は版を上げない。
+版上げ・ビルド情報の反映・インストール・配布物づくりは `_cmd/build.go` 1 本でやる（wails3 スキルの標準）。wails3・npm・git はここから呼ぶ。リポジトリルートで動かす。
 
-- `wails3 task versionup`（`_cmd/brender` で）: GitHub のタグを取ってくる → `v`+今の版のタグがあれば patch を上げる → バージョン・アプリ情報の反映（`build-info`）→ `package-lock.json` の版をそろえる → ビルド情報だけをコミット。ビルド・タグはしない
-- minor・major にするときは、リポジトリルートで `go run _cmd/version.go -bump` を先に実行し、そのあと `wails3 task versionup`
-- `wails3 task build-info`: バージョン・アプリ情報の反映だけ（版上げ・コミットはしない）
+```bash
+go run ./_cmd/build.go version                 # 今の版（-next で次の版）
+go run ./_cmd/build.go versionup               # 版を上げ、ビルド情報を反映してコミット（v+今の版のタグがあれば patch +1）
+go run ./_cmd/build.go versionup minor         # minor を上げる（major・X.Y.Z も書ける）
+go run ./_cmd/build.go sync                    # 版を上げずにビルド情報を反映（コミットしない）
+go run ./_cmd/build.go check                   # ビルド情報が version にそろっているか（CI がタグの前に使う）
+go run ./_cmd/build.go install                 # ビルド → 起動中の brender・brender-tool を止める → コピー
+go run ./_cmd/build.go install -dest D:/tmp/a  # コピー先をその場で変える
+go run ./_cmd/build.go dist                    # 配布物の zip を dist/ に作る（CI の release.yml が呼ぶ）
+```
+
+- **版の正**は `_cmd/brender/version`。`versionup`・`sync` が `build/config.yml`・`frontend/package.json`・`package-lock.json`（版の 2 か所だけ）に写し、`wails3 update build-assets` で各 OS のファイル（info.json・Info.plist など）を作り直す。build-assets がビルド情報でないファイル（`build/Taskfile.yml` など）を書き換えたら元に戻す
+- `versionup` は GitHub のタグを取ってから版を決め、ビルド情報のファイルだけをコミットする。ビルド情報のファイルに記録していない変更があれば止まる。**タグは打たない**（CI が打つ）
 - 版を上げるのはリリースを決める人だけでよい。版を上げない PR はマージしても何も起きない
+- `install` は `wails3 build LOCAL=true` → brender-tool の `go build`（`CGO_ENABLED=0`・`-X main.version=`）→ 起動中のものを止める → `bin/*` をコピー。版は上げない
+- `dist` は brender（macOS は universal の .app）と brender-tool を作り、`dist/brender-<版>_<OS>_<ARCH>.zip` にする。CI と手元で同じ手順
+- 個人の値は Git 管理外の `_cmd/local.env` に書く（`DEPLOY_DEST=D:/Program Files/brender`。アプリごとなら `DEPLOY_DEST_BRENDER=`）。worktree ではメインのチェックアウトのものを読む
+- アプリ・追加の exe・CI がタグを打つかは、`build.go` の先頭の表（★）で決める
+
+#### リリース（`.github/workflows/release.yml`）
 
 `main` への PR をマージすると release.yml が動く。
 
-- 版が上がっている（`v`+版のタグがまだ無い）→ そのタグを打つ。PR に `release` のラベルが無ければタグだけ
-- `release` のラベルがある → 続けてビルド（brender と brender-tool）し、リリースの下書きを作る
+- 版が上がっている（`v`+版のタグがまだ無い）→ `build.go check` でビルド情報を確かめてから、そのタグを打つ。PR に `release` のラベルが無ければタグだけ
+- `release` のラベルがある → 続けて `build.go dist` で配布物を作り、リリースの下書きを作る
 - 版が上がっていない → 何もしない。`release` のラベルがあるのに版が上がっていないときはエラーにする
-- 版を上げたのにビルド情報（config.yml・info.json など）に新しい版が入っていないときは、タグを打つ前にエラーにする
 - 打ってあるタグをあとからリリースするときは、Actions の画面で Release を選び、タグを指定して動かす（workflow_dispatch）
 - タグもリリースも `GITHUB_TOKEN` で作る（同じワークフローの中でビルドまで動かすので PAT は要らない）
-
-#### ローカルデプロイ（`local:deploy` / `local:install`、任意）
-
-`_cmd/brender/Taskfile.local.yml`（**git 管理外**。各自が作る）を置くと、次のタスクが使える。
-`Taskfile.yml` が `optional: true` で include しているので、ファイルが無ければ何も起きない（worktree には無いので、使うならメインのチェックアウトから写す）。中身は Skill `wails3` の `references/local-deploy.md` の標準テンプレート（`APP_NAME` は `brender`、製品名は `brender`。CI がタグを打つので `TAG_VERSION` の既定は `"false"`）。版上げ・`build-info`・コミットは `Taskfile.yml` のタスク（`:bump-version` など）を呼ぶ。
-
-- `local:deploy`: パッチの自動 bump → バージョン・アプリ情報の反映 → `wails3 build` → ビルド情報だけのコミット → 起動中の brender を止めて `bin/*` を常用の場所へコピー。**タグは打たない**（`TAG_VERSION` が `"false"` なので。`TAG_VERSION=true` を渡すと打つ）
-- `local:install`: `wails3 build` → 起動中の brender を止めて `bin/*` を常用の場所へコピー。版上げ・ビルド情報の反映・コミットはしない（焼き込まれるのは `build/config.yml` などに今ある版。build 中の `npm install` が `package-lock.json` を変えたら、その変更は手元に残る）
-- brender だけの追加（テンプレートには無い `build-tool`）: deploy・install は `wails3 build` のあとに CLI の brender-tool も `bin/` へビルドし（release.yml と同じく `CGO_ENABLED=0`・`-X main.version=` に `version` の値）、デスクトップアプリと一緒にコピーする。止めるのは brender だけなので、brender-tool を動かしたままだとコピーが失敗する
-
-```bash
-cd _cmd/brender
-wails3 task versionup                                # 版上げ・ビルド情報の反映・コミット（ビルド・タグなし）
-wails3 task local:deploy                           # Taskfile.local.yml の DEPLOY_DEST へ
-wails3 task local:deploy DEPLOY_DEST="D:/tmp/app"  # コピー先を指定
-wails3 task local:install                          # ビルドして入れるだけ（版上げ・コミットなし）
-wails3 task build-info                             # ビルド情報の反映だけ
-```
-
-- **タグは CI だけが打つ**: 上の「版上げ・リリース」のとおり。手元の deploy で上げた版は、マージ後にそのままタグの版になる
-- **版上げは「`v`+今の版のタグがある = CI がタグを打った」ときだけ**: タグを打つ前に deploy や versionup を繰り返しても版は変わらない（`versionup` はタグを取ってくるが、`local:deploy` は取らないので、先に `git fetch --tags` しておく）
-- deploy・install はアプリを起動していなくても通る（停止に `ignore_error: true`）
 
 The DB is stored at `~/.brender/brender.db` (SQLite, created automatically on first run). パスは `~/.brender/brender.ini` の `db_path` で上書き可（[起動設定ファイル](#起動設定ファイル-config-brenderini) 参照）。`model.Init` は DSN に `_pragma=journal_mode(WAL)` / `synchronous(NORMAL)` を付与し、サーバモードの同時アクセス時の `database is locked` を避ける（glebarez ドライバは接続ごとに `busy_timeout=5000ms` を既定で適用）。WAL 有効時は `brender.db-wal` / `-shm` が併設される。
 
