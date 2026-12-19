@@ -78,9 +78,9 @@ tasks:
 
   # 版上げ・ビルド情報の反映・コミットだけをする（ビルド・タグはしない）。リリースするかは PR の release ラベルで決める
   # （.github/workflows/release.yml）。版を上げるのはリリースを決める人だけでよい（上げない PR はマージしても何も起きない）。
-  #   wails3 task version                 # v+今の版のタグがあれば patch を上げる。無ければ今の版のまま反映する
-  #   go run _cmd/version.go -bump        # minor・major にするときは先にこれ（リポジトリルートで）。そのあと wails3 task version
-  version:
+  #   wails3 task versionup                 # v+今の版のタグがあれば patch を上げる。無ければ今の版のまま反映する
+  #   go run _cmd/version.go -bump        # minor・major にするときは先にこれ（リポジトリルートで）。そのあと wails3 task versionup
+  versionup:
     desc: Bump version, update build info and commit (no build, no tag).
     cmds:
       # タグは CI（release.yml）が打つので、上げる前に GitHub のタグを取ってくる（取らないと、出した版をまた使ってしまう）

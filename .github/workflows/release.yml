@@ -1,6 +1,6 @@
 # リリース:main への PR のマージで、版が上がっていればタグを打つ。PR に release のラベルがあれば、続けてビルドしてリリースの下書きを作る。
 #
-# 版は手元で上げる(_cmd/brender で wails3 task version。版上げ・ビルド情報の反映・コミット)。CI では版を上げない。
+# 版は手元で上げる(_cmd/brender で wails3 task versionup。版上げ・ビルド情報の反映・コミット)。CI では版を上げない。
 #   版が上がっている PR       → v+version のタグを打つ(ラベルが無ければタグだけ)
 #   release のラベルがある PR → タグを打ったあと、ビルドしてリリースの下書きを作る
 #   版が上がっていない PR     → 何もしない(docs だけの PR など)
@@ -75,7 +75,7 @@ jobs:
           # 版が上がっていない(タグがもうある)なら何もしない
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
             if [ "$HAS_RELEASE_LABEL" = "true" ]; then
-              echo "::error::release のラベルがありますが、$TAG はもうあります。手元で版を上げて(wails3 task version)からマージしてください"
+              echo "::error::release のラベルがありますが、$TAG はもうあります。手元で版を上げて(wails3 task versionup)からマージしてください"
               exit 1
             fi
             echo "::notice::$TAG はもうあるので、タグもリリースも作りません"
@@ -92,7 +92,7 @@ jobs:
             _cmd/brender/build/linux/nfpm/nfpm.yaml \
             _cmd/brender/frontend/package.json; do
             if ! grep -q "$VERSION" "$f"; then
-              echo "::error file=$f::版 $VERSION が入っていません。手元で wails3 task version を実行してください"
+              echo "::error file=$f::版 $VERSION が入っていません。手元で wails3 task versionup を実行してください"
               NG=1
             fi
           done

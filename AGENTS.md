@@ -38,12 +38,12 @@ bin/brender.exe --background  # ウィンドウを出さずに起動（サーバ
 
 dev 実行（`-tags production` なし）では、画面とログの版を `version` の patch を 1 つ上げたものにする（画面は後ろに `+DEV`。例: `version` が 0.4.0 なら `0.4.1+DEV`）。`version` は出した版を指していて、dev で動かしているのはその次の版の作業中のため。計算は `services.RunVersion`（`_cmd/brender` はモジュール名が `main` で main パッケージのテストが動かないので services に置く）。
 
-#### 版上げ・リリース（`version`）
+#### 版上げ・リリース（`versionup`）
 
 版は手元で上げ、リリースするかは PR で決める。CI（`.github/workflows/release.yml`）は版を上げない。
 
-- `wails3 task version`（`_cmd/brender` で）: GitHub のタグを取ってくる → `v`+今の版のタグがあれば patch を上げる → バージョン・アプリ情報の反映（`build-info`）→ `package-lock.json` の版をそろえる → ビルド情報だけをコミット。ビルド・タグはしない
-- minor・major にするときは、リポジトリルートで `go run _cmd/version.go -bump` を先に実行し、そのあと `wails3 task version`
+- `wails3 task versionup`（`_cmd/brender` で）: GitHub のタグを取ってくる → `v`+今の版のタグがあれば patch を上げる → バージョン・アプリ情報の反映（`build-info`）→ `package-lock.json` の版をそろえる → ビルド情報だけをコミット。ビルド・タグはしない
+- minor・major にするときは、リポジトリルートで `go run _cmd/version.go -bump` を先に実行し、そのあと `wails3 task versionup`
 - `wails3 task build-info`: バージョン・アプリ情報の反映だけ（版上げ・コミットはしない）
 - 版を上げるのはリリースを決める人だけでよい。版を上げない PR はマージしても何も起きない
 
@@ -67,7 +67,7 @@ dev 実行（`-tags production` なし）では、画面とログの版を `vers
 
 ```bash
 cd _cmd/brender
-wails3 task version                                # 版上げ・ビルド情報の反映・コミット（ビルド・タグなし）
+wails3 task versionup                                # 版上げ・ビルド情報の反映・コミット（ビルド・タグなし）
 wails3 task local:deploy                           # Taskfile.local.yml の DEPLOY_DEST へ
 wails3 task local:deploy DEPLOY_DEST="D:/tmp/app"  # コピー先を指定
 wails3 task local:install                          # ビルドして入れるだけ（版上げ・コミットなし）
@@ -75,7 +75,7 @@ wails3 task build-info                             # ビルド情報の反映だ
 ```
 
 - **タグは CI だけが打つ**: 上の「版上げ・リリース」のとおり。手元の deploy で上げた版は、マージ後にそのままタグの版になる
-- **版上げは「`v`+今の版のタグがある = CI がタグを打った」ときだけ**: タグを打つ前に deploy や version を繰り返しても版は変わらない（`version` はタグを取ってくるが、`local:deploy` は取らないので、先に `git fetch --tags` しておく）
+- **版上げは「`v`+今の版のタグがある = CI がタグを打った」ときだけ**: タグを打つ前に deploy や versionup を繰り返しても版は変わらない（`versionup` はタグを取ってくるが、`local:deploy` は取らないので、先に `git fetch --tags` しておく）
 - deploy・install はアプリを起動していなくても通る（停止に `ignore_error: true`）
 
 The DB is stored at `~/.brender/brender.db` (SQLite, created automatically on first run). パスは `~/.brender/brender.ini` の `db_path` で上書き可（[起動設定ファイル](#起動設定ファイル-config-brenderini) 参照）。`model.Init` は DSN に `_pragma=journal_mode(WAL)` / `synchronous(NORMAL)` を付与し、サーバモードの同時アクセス時の `database is locked` を避ける（glebarez ドライバは接続ごとに `busy_timeout=5000ms` を既定で適用）。WAL 有効時は `brender.db-wal` / `-shm` が併設される。
