@@ -10,6 +10,8 @@
 //	go run ./_cmd/build.go check                   ビルド情報が version にそろっているか確かめる(CI のタグの前)
 //	go run ./_cmd/build.go install                 全アプリをビルドし、起動中のものを止めてコピーする(-only・-dest)
 //	go run ./_cmd/build.go dist                    配布物の zip を dist/ に作る(CI の release.yml が呼ぶ)
+//	go run ./_cmd/build.go audit                   全アプリの frontend で npm audit fix をして、package.json・lock だけをコミットする
+//	go run ./_cmd/build.go audit -check            npm audit で見るだけ(何も変えない)
 //	go run ./_cmd/build.go ldflags -next -label Local -commit   exe に埋め込む -X を出す(build/<OS>/Taskfile.yml 用)
 //
 // 版の正は versionFile の 1 行。versionup・sync が各アプリの version・build/config.yml・frontend/package.json・
@@ -115,6 +117,7 @@ commands:
   check                           ビルド情報が version にそろっているか確かめる
   install [-only name] [-dest dir]  ビルドして、起動中のものを止めてコピーする
   dist                            配布物の zip を dist/ に作る
+  audit [-check] [npm の引数]      npm audit fix をして package.json・lock だけをコミットする(-check は見るだけ)
   ldflags [-next] [-label L] [-commit]  exe に埋め込む -X を出す
 `
 
@@ -141,6 +144,8 @@ func main() {
 		err = cmdInstall(args)
 	case "dist":
 		err = cmdDist(args)
+	case "audit":
+		err = cmdAudit(args)
 	case "ldflags":
 		err = cmdLdflags(args)
 	case "help", "-h", "--help":
@@ -198,7 +203,15 @@ func cmdVersionup(args []string) error {
 	// ビルド情報のファイルに記録していない変更があると、それもコミットしてしまうので止める
 	files := existingBuildInfoFiles()
 	if dirty := changedFiles(files); len(dirty) > 0 {
-		return fmt.Errorf("ビルド情報のファイルに記録していない変更があります。先にコミットするか戻してください:\n  %s", strings.Join(dirty, "\n  "))
+		msg := "ビルド情報のファイルに記録していない変更があります。先にコミットするか戻してください:\n  " + strings.Join(dirty, "\n  ")
+		for _, f := range dirty {
+			if strings.HasSuffix(f, "package-lock.json") {
+				// wails3 build の npm install が lock を書き換えることがある(npm の版の違い・範囲指定の解決)
+				msg += "\npackage-lock.json は、npm audit fix など意図した変更ならコミット、ビルドで書き換わっただけなら git checkout -- <パス> で戻してください"
+				break
+			}
+		}
+		return errors.New(msg)
 	}
 
 	// タグは CI が打つので、GitHub のタグを取ってから決める(取らないと、出した版をまた使ってしまう)
@@ -632,6 +645,68 @@ func buildExtras(a App, v ver, universal bool) error {
 		}
 	}
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// audit
+
+// cmdAudit は全アプリの frontend で npm audit fix をして、変わった package.json・package-lock.json だけをコミットする。
+// 残りの引数は npm にそのまま渡す(例: audit --force)。npm audit fix は直せない脆弱性が残ると 0 以外で終わるが、止めずにコミットまで進む
+func cmdAudit(args []string) error {
+	fl := flag.NewFlagSet("audit", flag.ExitOnError)
+	check := fl.Bool("check", false, "npm audit で見るだけ(何も変えない)")
+	fl.Parse(args)
+
+	var fronts, files []string
+	for _, a := range apps {
+		dir := filepath.Join(a.Dir, "frontend")
+		if !fileExists(filepath.Join(dir, "package.json")) {
+			continue
+		}
+		fronts = append(fronts, dir)
+		for _, f := range []string{"package.json", "package-lock.json"} {
+			if p := filepath.ToSlash(filepath.Join(dir, f)); fileExists(p) {
+				files = append(files, p)
+			}
+		}
+	}
+	if len(fronts) == 0 {
+		return errors.New("frontend/package.json のあるアプリがありません")
+	}
+
+	if *check {
+		for _, dir := range fronts {
+			// 脆弱性があると 0 以外で終わるので、エラーにしない
+			if err := run(dir, "npm", append([]string{"audit"}, fl.Args()...)...); err != nil {
+				fmt.Println("(脆弱性あり)")
+			}
+		}
+		return nil
+	}
+
+	// 先に入っている変更(ビルドで書き換わった lock など)を audit のコミットに混ぜない
+	if dirty := changedFiles(files); len(dirty) > 0 {
+		return fmt.Errorf("package.json・package-lock.json に記録していない変更があります。先にコミットするか、git checkout -- <パス> で戻してください:\n  %s", strings.Join(dirty, "\n  "))
+	}
+
+	for _, dir := range fronts {
+		if err := run(dir, "npm", append([]string{"audit", "fix"}, fl.Args()...)...); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %s: 直せない脆弱性が残っています(npm audit で確かめてください)\n", dir)
+		}
+	}
+
+	changed := changedFiles(files)
+	if len(changed) == 0 {
+		fmt.Println("audit: no changes")
+		return nil
+	}
+	cmd := []string{"commit", "-m", "chore: npm audit fix"}
+	if commitTrailer != "" {
+		cmd = append(cmd, "-m", commitTrailer)
+	}
+	cmd = append(cmd, "--")
+	cmd = append(cmd, changed...)
+	return run("", "git", cmd...)
 }
 
 // ---------------------------------------------------------------------------

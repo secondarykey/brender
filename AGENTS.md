@@ -51,6 +51,7 @@ go run ./_cmd/build.go check                   # ビルド情報が version に�
 go run ./_cmd/build.go install                 # ビルド → 起動中の brender・brender-tool を止める → コピー
 go run ./_cmd/build.go install -dest D:/tmp/a  # コピー先をその場で変える
 go run ./_cmd/build.go dist                    # 配布物の zip を dist/ に作る（CI の release.yml が呼ぶ）
+go run ./_cmd/build.go audit                   # npm audit fix をして package.json・lock だけをコミット（-check は見るだけ）
 ```
 
 - **版の正**は `_cmd/brender/version`。`versionup`・`sync` が `build/config.yml`・`frontend/package.json`・`package-lock.json`（版の 2 か所だけ）に写し、`wails3 update build-assets` で各 OS のファイル（info.json・Info.plist など）を作り直す。build-assets がビルド情報でないファイル（`build/Taskfile.yml` など）を書き換えたら元に戻す
@@ -58,6 +59,7 @@ go run ./_cmd/build.go dist                    # 配布物の zip を dist/ に�
 - 版を上げるのはリリースを決める人だけでよい。版を上げない PR はマージしても何も起きない
 - `install` は `wails3 build LOCAL=true` → brender-tool の `go build`（`CGO_ENABLED=0`・`-X main.version=`）→ 起動中のものを止める → `bin/*` をコピー。版は上げない
 - `dist` は brender（macOS は universal の .app）と brender-tool を作り、`dist/brender-<版>_<OS>_<ARCH>.zip` にする。CI と手元で同じ手順
+- `package-lock.json` は `wails3 build`（中の npm install）が書き換えることがある。`versionup`・`audit` は lock に記録していない変更があると止まるので、意図した変更ならコミット、ビルドで書き換わっただけなら `git checkout -- <パス>` で戻す。依存の脆弱性の修正は `audit` でやる（そのコミットだけに lock の変更が入る）
 - 個人の値は Git 管理外の `_cmd/local.env` に書く（`DEPLOY_DEST=D:/Program Files/brender`。アプリごとなら `DEPLOY_DEST_BRENDER=`）。worktree ではメインのチェックアウトのものを読む
 - アプリ・追加の exe・CI がタグを打つかは、`build.go` の先頭の表（★）で決める
 
