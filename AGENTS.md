@@ -43,7 +43,7 @@ bin/brender.exe --background  # ウィンドウを出さずに起動（サーバ
 版上げ・ビルド情報の反映・インストール・配布物づくりは `_cmd/build.go` 1 本でやる（wails3 スキルの標準）。wails3・npm・git はここから呼ぶ。リポジトリルートで動かす。
 
 ```bash
-go run ./_cmd/build.go version                 # 今の版（-next で次の版）
+go run ./_cmd/build.go version                 # 今の版（-next で次の版、-all でタグの有無と versionup で上がる先）
 go run ./_cmd/build.go versionup               # 版を上げ、ビルド情報を反映してコミット（v+今の版のタグがあれば patch +1）
 go run ./_cmd/build.go versionup minor         # minor を上げる（major・X.Y.Z も書ける）
 go run ./_cmd/build.go sync                    # 版を上げずにビルド情報を反映（コミットしない）

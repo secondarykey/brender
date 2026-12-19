@@ -3,7 +3,7 @@
 // build.go は版上げ・ビルド・インストール・配布物づくりを 1 つにまとめたスクリプト(wails3 スキルの標準)。
 // wails3・npm・git はここから呼ぶ。リポジトリルートで動かす(ほかの場所から呼んでもルートに移る)。
 //
-//	go run ./_cmd/build.go version                 今の版を出す(-next で次の版)
+//	go run ./_cmd/build.go version                 今の版を出す(-next で次の版、-all で上がる先の一覧)
 //	go run ./_cmd/build.go versionup               版を上げ、ビルド情報を反映してコミットする(v+今の版のタグがあれば patch を上げる)
 //	go run ./_cmd/build.go versionup minor         minor を上げる(major・1.2.3 も書ける)
 //	go run ./_cmd/build.go sync                    版を上げずにビルド情報を反映する(コミットしない)
@@ -111,7 +111,7 @@ var buildInfoFiles = []string{
 const usage = `usage: go run ./_cmd/build.go <command> [args]
 
 commands:
-  version [-next]                 今の版(-next: 次の版)を出す
+  version [-next|-all]            今の版(-next: 次の版、-all: タグの有無と versionup で上がる先)を出す
   versionup [minor|major|X.Y.Z]   版を上げ、ビルド情報を反映してコミットする
   sync                            版を上げずにビルド情報を反映する(コミットしない)
   check                           ビルド情報が version にそろっているか確かめる
@@ -179,10 +179,34 @@ func toRoot() error {
 func cmdVersion(args []string) error {
 	fl := flag.NewFlagSet("version", flag.ExitOnError)
 	next := fl.Bool("next", false, "次の版(v+今の版のタグがあれば patch +1、無ければ今の版)を出す")
+	all := fl.Bool("all", false, "今の版・タグの有無・versionup で上がる先をまとめて出す")
 	fl.Parse(args)
 	v, err := currentVersion()
 	if err != nil {
 		return err
+	}
+	if *all {
+		tagged, err := tagExists(v)
+		if err != nil {
+			return err
+		}
+		n, err := nextVersion(v)
+		if err != nil {
+			return err
+		}
+		state := "まだ無い(未リリース)"
+		if tagged {
+			state = "あり(リリース済み)"
+		}
+		fmt.Printf("now:    %s(タグ v%s: %s)\n", v, v, state)
+		fmt.Printf("dev:    %s+DEV / install: %s+Local\n", n, n)
+		fmt.Println("versionup で上がる先:")
+		fmt.Printf("  versionup         -> %s\n", n)
+		fmt.Printf("  versionup patch   -> %s\n", v.addPatch())
+		fmt.Printf("  versionup minor   -> %s\n", v.addMinor())
+		fmt.Printf("  versionup major   -> %s\n", v.addMajor())
+		fmt.Println("(手元のタグで判定。versionup は先に GitHub のタグを取ってくる)")
+		return nil
 	}
 	if *next {
 		if v, err = nextVersion(v); err != nil {
