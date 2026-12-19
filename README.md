@@ -20,17 +20,9 @@ ZIPファイルでアップロードして利用するような実行方式に�
 - `brender`（デスクトップアプリ。macOS は `brender.app`）
 - `brender-tool`（コマンドラインからレンダリングする CLI。`brender-tool -version` で版を表示）
 
-## macOS 版について
+## インストールと初回起動
 
-macOS 版の `.app` は ad-hoc 署名のみで Apple の公証（notarization）を受けていません。
-ダウンロードした zip には `com.apple.quarantine` が付くため、初回起動時に
-「"brender" は壊れているため開けません。ゴミ箱に入れる必要があります。」と表示されます。
-バイナリが壊れているわけではなく Gatekeeper による拒否です。以下で解除してください。
-
-```sh
-xattr -dr com.apple.quarantine /Applications/brender.app
-xattr -d com.apple.quarantine brender-tool   # brender-tool を使う場合
-```
+初回起動で OS に止められたとき(Windows の「Windows によって PC が保護されました」など)の手順は [INSTALL.md](INSTALL.md) にあります。
 
 ## Caution
 

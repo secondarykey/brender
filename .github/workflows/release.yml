@@ -206,8 +206,13 @@ jobs:
         name: Release ${{ needs.tag.outputs.tag }}
         files: ./all-zips/*.zip
         # リリースノートの先頭に、マージした PR の本文を入れる(その下に GitHub が作る変更の一覧が続く)。
-        # 手で動かした(workflow_dispatch)ときは PR が無いので、一覧だけになる
-        body: ${{ github.event.pull_request.body }}
+        # 手で動かした(workflow_dispatch)ときは PR が無いので、INSTALL.md への案内と一覧だけになる。
+        # OS ごとの初回起動の注意(SmartScreen・Gatekeeper など)は毎回書かず、INSTALL.md へ案内する
+        body: |
+          ${{ github.event.pull_request.body }}
+
+          ---
+          初回起動の注意(Windows の SmartScreen など)は [INSTALL.md](https://github.com/${{ github.repository }}/blob/${{ needs.tag.outputs.tag }}/INSTALL.md) を見てください。
         generate_release_notes: true
         draft: true
         prerelease: false
