@@ -45,7 +45,7 @@ bin/brender.exe --background  # ウィンドウを出さずに起動（サーバ
 ```bash
 go run ./_cmd/build.go version                 # 今の版（-next で次の版、-all でタグの有無と versionup で上がる先）
 go run ./_cmd/build.go versionup               # 版を上げ、ビルド情報を反映してコミット（v+今の版のタグがあれば patch +1）
-go run ./_cmd/build.go versionup minor         # minor を上げる（major・X.Y.Z も書ける）
+go run ./_cmd/build.go versionup minor         # minor を上げる（major・X.Y.Z も書ける。patch は引数なしと同じ）
 go run ./_cmd/build.go sync                    # 版を上げずにビルド情報を反映（コミットしない）
 go run ./_cmd/build.go check                   # ビルド情報が version にそろっているか（CI がタグの前に使う）
 go run ./_cmd/build.go install                 # ビルド → 起動中の brender・brender-tool を止める → コピー

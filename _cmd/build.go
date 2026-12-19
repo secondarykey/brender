@@ -5,7 +5,7 @@
 //
 //	go run ./_cmd/build.go version                 今の版を出す(-next で次の版、-all で上がる先の一覧)
 //	go run ./_cmd/build.go versionup               版を上げ、ビルド情報を反映してコミットする(v+今の版のタグがあれば patch を上げる)
-//	go run ./_cmd/build.go versionup minor         minor を上げる(major・1.2.3 も書ける)
+//	go run ./_cmd/build.go versionup minor         minor を上げる(major・1.2.3 も書ける。patch は引数なしと同じ)
 //	go run ./_cmd/build.go sync                    版を上げずにビルド情報を反映する(コミットしない)
 //	go run ./_cmd/build.go check                   ビルド情報が version にそろっているか確かめる(CI のタグの前)
 //	go run ./_cmd/build.go install                 全アプリをビルドし、起動中のものを止めてコピーする(-only・-dest)
@@ -112,7 +112,7 @@ const usage = `usage: go run ./_cmd/build.go <command> [args]
 
 commands:
   version [-next|-all]            今の版(-next: 次の版、-all: タグの有無と versionup で上がる先)を出す
-  versionup [minor|major|X.Y.Z]   版を上げ、ビルド情報を反映してコミットする
+  versionup [minor|major|X.Y.Z]   版を上げ、ビルド情報を反映してコミットする(引数なしは、出した版なら patch +1)
   sync                            版を上げずにビルド情報を反映する(コミットしない)
   check                           ビルド情報が version にそろっているか確かめる
   install [-only name] [-dest dir]  ビルドして、起動中のものを止めてコピーする
@@ -186,27 +186,7 @@ func cmdVersion(args []string) error {
 		return err
 	}
 	if *all {
-		tagged, err := tagExists(v)
-		if err != nil {
-			return err
-		}
-		n, err := nextVersion(v)
-		if err != nil {
-			return err
-		}
-		state := "まだ無い(未リリース)"
-		if tagged {
-			state = "あり(リリース済み)"
-		}
-		fmt.Printf("now:    %s(タグ v%s: %s)\n", v, v, state)
-		fmt.Printf("dev:    %s+DEV / install: %s+Local\n", n, n)
-		fmt.Println("versionup で上がる先:")
-		fmt.Printf("  versionup         -> %s\n", n)
-		fmt.Printf("  versionup patch   -> %s\n", v.addPatch())
-		fmt.Printf("  versionup minor   -> %s\n", v.addMinor())
-		fmt.Printf("  versionup major   -> %s\n", v.addMajor())
-		fmt.Println("(手元のタグで判定。versionup は先に GitHub のタグを取ってくる)")
-		return nil
+		return printVersionAll(v)
 	}
 	if *next {
 		if v, err = nextVersion(v); err != nil {
@@ -214,6 +194,40 @@ func cmdVersion(args []string) error {
 		}
 	}
 	fmt.Println(v)
+	return nil
+}
+
+// printVersionAll は今の版の状態と、versionup で上がる先を出す
+func printVersionAll(v ver) error {
+	tagged, err := tagExists(v)
+	if err != nil {
+		return err
+	}
+	next, err := nextVersion(v)
+	if err != nil {
+		return err
+	}
+	out, err := exec.Command("git", "tag", "--list", "v*", "--sort=-v:refname").Output()
+	if err != nil {
+		return err
+	}
+	last := "-"
+	for _, t := range strings.Fields(string(out)) {
+		if _, err := parseVer(t); err == nil {
+			last = t
+			break
+		}
+	}
+
+	state := "unreleased"
+	if tagged {
+		state = "released"
+	}
+	fmt.Printf("current:          %s (%s)\n", v, state)
+	fmt.Printf("released:        %s\n", last)
+	fmt.Printf("versionup:        %s\n", next)
+	fmt.Printf("versionup minor:  %s\n", v.addMinor())
+	fmt.Printf("versionup major:  %s\n", v.addMajor())
 	return nil
 }
 
@@ -254,7 +268,10 @@ func cmdVersionup(args []string) error {
 			return err
 		}
 	case "patch":
-		to = now.addPatch()
+		// 引数なしと同じ。まだ出していない版(タグ無し)を飛ばして上げない
+		if to, err = nextVersion(now); err != nil {
+			return err
+		}
 	case "minor":
 		to = now.addMinor()
 	case "major":
