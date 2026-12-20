@@ -49,11 +49,16 @@ jobs:
           # マージでできた main のコミット(手で動かしたときは指定したタグ)
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.pull_request.merge_commit_sha }}
 
+      # Go・Wails・Node の版は .github/variables で決める(Setup Go より前に読む)
+      - name: Load variables
+        shell: bash
+        run: cat .github/variables >> "$GITHUB_ENV"
+
       - name: Setup Go
         # build.go を動かすだけ(標準ライブラリだけなので依存は取ってこない)
         uses: actions/setup-go@v6
         with:
-          go-version: '1.27'
+          go-version: ${{ env.GO_VERSION }}
           cache: false
 
       - name: Decide tag and release
@@ -141,12 +146,12 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.27'
+          go-version: ${{ env.GO_VERSION }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Display version
         run: |
@@ -161,7 +166,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/go/bin/wails3*
-          key: wails3-${{ runner.os }}-${{ env.WAILS_VERSION }}-go1.27
+          key: wails3-${{ runner.os }}-${{ env.WAILS_VERSION }}-go${{ env.GO_VERSION }}
 
       - name: Install Wails CLI
         if: steps.wails-cache.outputs.cache-hit != 'true'
