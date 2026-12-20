@@ -152,8 +152,8 @@ Services are registered in `_cmd/brender/main.go`（`main/services` としてimp
 
 `services.Blender.OpenFile(installID, filePath)` — Blender を GUI モードで起動（`-b` なし、`cmd.Start()` で非同期）。
 
-### wails3バージョンのピン留め (`.github/variables`)
-CI が使う wails3 CLI のバージョンは `.github/variables` の `WAILS_VERSION` 1箇所で固定する。`.github/workflows/release.yml` が `cat .github/variables >> "$GITHUB_ENV"` で読み込む。バージョン整合性チェックはリポジトリ固有のツールを持たず、Skill `wails3`（`references/advanced.md`）の一般化された手順を使う。
+### Go・Wails・Node のバージョンのピン留め (`.github/variables`)
+CI が使う Go・wails3 CLI・Node のバージョンは `.github/variables` の `GO_VERSION`・`WAILS_VERSION`・`NODE_VERSION` で固定する（ワークフローに版を直書きしない）。`.github/workflows/release.yml` の各ジョブが Setup Go より前に `cat .github/variables >> "$GITHUB_ENV"` で読み込む。`GO_VERSION` は手元の `go version` にパッチまで合わせる（`go-version-file: go.mod` は使わない。`go` 行は最低限要る版で、CI の版とは役目が違う）。`NODE_VERSION` は理由が無ければ最新の LTS のメジャーだけを書く。ファイルには `KEY=VALUE` 以外の行（`#` コメント）を書かない（`$GITHUB_ENV` が読めずに落ちる）。バージョン整合性チェックはリポジトリ固有のツールを持たず、Skill `wails3`（`references/advanced.md`）の一般化された手順を使う。
 
 ## Data Model
 
