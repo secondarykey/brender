@@ -8,7 +8,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 | 内容 | 場所 |
 |---|---|
-| フロントエンド規約（ページ構成・API ラッパー層・イベントバス・ダイアログ・トースト・i18n・テーマ・CSS） | `_cmd/brender/frontend/AGENTS.md`（frontend 配下のファイルを扱うとき） |
+| フロントエンド（共通の決まり。画面・共通の仕組み・見た目の詳細は、そこから Skill `brender-frontend-pages`・`brender-frontend-lib`・`brender-frontend-style` へ） | `_cmd/brender/frontend/AGENTS.md`（frontend 配下のファイルを扱うとき） |
 | 版上げ・インストール・配布物・リリース（`_cmd/build.go`・release.yml・CI の版のピン留め） | Skill `brender-build-release` |
 | データモデル（モデルごとの決まり・ステータスの値・UUID・出力のディレクトリ構造） | Skill `brender-data-model` |
 | 実行環境（ログ・`brender.ini`・DB ファイル・Temp・システムモニタ・子プロセス） | Skill `brender-runtime` |
