@@ -13,7 +13,7 @@ description: >
 
 # Brender レンダリングパイプライン詳細
 
-Queue/Job のステータス一覧・データモデルはルートの `AGENTS.md` を参照。このSkillは実装の詳細仕様を扱う。
+Queue/Job のステータス一覧・データモデルは Skill `brender-data-model` を参照。このSkillは実装の詳細仕様を扱う。
 
 ## サムネイル自動生成 (`api/thumbnail.go`)
 
@@ -166,9 +166,31 @@ pct = ((framesDone + subFramePct(q)) / totalFrames) * 100
 ```
 Progress displays with 2 decimal places. Log text (`q.log2`) is shown as-is from Blender output.
 
+## シーン・エンジンの取得
+
+- `BlenderApi.getScenes({ installID, fileID })` — runs `exec.RunTool()` (Python `--tool` script) on the `.blend` file to extract scene names.
+- `BlenderApi.getEngines({ installID })` — runs `blender -E help -b` and parses the engine list.
+- Both fall back to `model.FirstBlender()` when `installID == 0`.
+
 ## RunTool 結果キャッシュ (`exec/toolcache.go`)
 
 `RunTool()` の解析結果 `Tool` を `(cmd, filePath)` キー + ファイル更新時刻でインメモリキャッシュする。Blender 起動は数秒かかるため、同一 `.blend` への `ResolveScene` / `GetToolData` / `getScenes` 等の重複起動を排除する。特にファイル登録時のサムネイル生成（`GetToolData`（Packチェック）→ `CreateDefaultWorkspace` → `TestEnqueue` 内の `ResolveScene`）が1回の Blender 起動で済む。ファイルが編集されると mtime が変わり自動的にキャッシュミスになる。明示的な破棄は `exec.InvalidateToolCache(cmd, filePath)`。
+
+## CLI のオプション (`_cmd/brender-tool/`)
+
+```bash
+go build -o brender-tool ./_cmd/brender-tool/
+
+brender-tool [-b <blender>] [-S <scene>] [-E <engine>] [-s <start>] [-e <end>] [-o <outdir>] [-v] [-a] <file.blend>
+#   -b   Blender executable path (default: $BRENDER_BLENDER, then "blender")
+#   -S   Scene name / -E   Render engine (e.g. CYCLES, BLENDER_EEVEE)
+#   -s/-e  Start/end frame (default: read from .blend via --tool)
+#   -o   Output directory
+#   -v   Verbose: pipe all Blender stdout directly to terminal
+#   -a   Analysis mode: render a 3-frame sample to estimate time
+#   --engines / --scenes  List engines / scenes and exit
+#   -version  Print version and exit（リリースは -ldflags "-X main.version=X.Y.Z" で入る。無ければ dev (コミット)）
+```
 
 ## CLI terminal display (`_cmd/brender-tool/main.go`)
 

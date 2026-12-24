@@ -18,7 +18,7 @@ import (
 // バックグラウンド処理は SystemContext（owner）を使う。
 //
 // アクセス制御が有効になるのは「サーバモード かつ ユーザ管理オン」のときだけ
-// （AGENTS.md「権限・アクセス制御」参照）。それ以外は全チェックをバイパスする。
+// （Skill brender-access-control 参照）。それ以外は全チェックをバイパスする。
 
 // ErrAccessDenied は権限不足を表す。
 var ErrAccessDenied = xerrors.New("access denied")
