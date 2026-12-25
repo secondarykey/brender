@@ -33,8 +33,11 @@ go run ./_cmd/build.go dist                    # 配布物の zip を dist/ に�
 go run ./_cmd/build.go audit                   # npm audit fix をして package.json・lock だけをコミット（-check は見るだけ）
 ```
 
-- **版の正**は `_cmd/brender/version`。`versionup`・`sync` が `build/config.yml`・`frontend/package.json`・`package-lock.json`（版の 2 か所だけ）に写し、`wails3 update build-assets` で各 OS のファイル（info.json・Info.plist など）を作り直す。build-assets がビルド情報でないファイル（`build/Taskfile.yml` など）を書き換えたら元に戻す
+- **版の正**は `_cmd/brender/version`。`versionup`・`sync` が `build/config.yml`・`frontend/package.json`・`package-lock.json`（版の 2 か所だけ）に写し、`wails3 update build-assets` で各 OS のファイル（info.json・Info.plist など）を作り直す。build-assets がビルド情報でないファイル（`build/Taskfile.yml` など）を書き換えたら元に戻す（build-assets が失敗したときも）
 - `versionup` は GitHub のタグを取ってから版を決め、ビルド情報のファイルだけをコミットする。ビルド情報のファイルに記録していない変更があれば止まる。**タグは打たない**（CI が打つ）
+- `versionup` が途中で失敗したら（build-assets の失敗・コミットのフックなど）、書き換えたビルド情報を元に戻す。直してから同じ引数でやり直せる。Ctrl+C で止めたときは戻らないので、`git status` を見て `git checkout -- <パス>` で戻す
+- `versionup minor`・`major` は、今の版をまだ出していなければ（タグ無し）最後に出した版から数える。もうそこまで上がっていれば今の版のまま（0.5.2 を出したあと `minor` を 2 回動かしても 0.6.0）。その先にしたいなら `X.Y.Z` で指定する
+- `build/Taskfile.yml` の `generate:bindings` には `sources`・`generates` を書かず、ビルドのたびに作り直す（書くとアプリのディレクトリの中の Go しか見ず、ルートの `model/`・`api/` だけを変えたときに古い bindings のまま飛ばされる）。`run: once` は macOS の universal（arm64・amd64 を並列にビルド）で同時に 2 回作り直さないため
 - 版を上げるのはリリースを決める人だけでよい。版を上げない PR はマージしても何も起きない
 - `install` は `wails3 build LOCAL=true` → brender-tool の `go build`（`CGO_ENABLED=0`・`-X main.version=`）→ 起動中のものを止める → `bin/*` をコピー。版は上げない
 - `dist` は brender（macOS は universal の .app）と brender-tool を作り、`dist/brender-<版>_<OS>_<ARCH>.zip` にする。CI と手元で同じ手順
