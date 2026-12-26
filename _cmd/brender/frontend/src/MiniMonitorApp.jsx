@@ -3,17 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { QueueApi } from './lib/api'
 import { onAppEvent } from './lib/appEvents'
 import { formatDate as formatFinishTime } from './lib/dateFormat'
+import { subFramePct } from './lib/queueProgress'
 import { MdVerticalAlignTop, MdOpenInFull } from 'react-icons/md'
-
-function subFramePct(q) {
-  const sample = Math.max(0, q.now_sample - 1)
-  if (q.total_tiles > 0 && q.total_samples > 0) {
-    const done = q.now_tile * q.total_samples + sample
-    return done / (q.total_tiles * q.total_samples)
-  }
-  if (q.total_samples > 0) return sample / q.total_samples
-  return 0
-}
 
 function formatRemaining(iso, t) {
   if (!iso) return null

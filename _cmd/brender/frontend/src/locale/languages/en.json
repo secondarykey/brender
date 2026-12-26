@@ -283,7 +283,9 @@
     "almostComplete": "Almost done",
     "preparing": "Preparing... (",
     "secondsPerFrame": "s/f",
-    "samplesComparison": "Samples Comparison ({{total}} types)"
+    "samplesComparison": "Samples Comparison ({{total}} types)",
+    "clearFinished": "Clear Finished",
+    "clearFinishedTitle": "Remove finished jobs from this list (history and output are kept)"
   },
   "jobManagement": {
     "totalJobs": "{{count}} jobs",

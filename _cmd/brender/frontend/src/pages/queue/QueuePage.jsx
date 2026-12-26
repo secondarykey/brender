@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { QueueApi } from '../../lib/api'
 import { useMessage } from '../../lib/toast'
@@ -6,7 +6,10 @@ import { onAppEvent } from '../../lib/appEvents'
 import JobDetailDialog from '../../components/JobDetailDialog'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import Pagination from '../../components/Pagination'
-import { formatDate, formatDateFull } from '../../lib/dateFormat'
+import QueueProgress from '../../components/QueueProgress'
+import { formatDate, formatDateFull, formatDuration } from '../../lib/dateFormat'
+import { elapsed, formatETA } from '../../lib/queueProgress'
+import { addFinished, clearFinished, refreshFinished, useFinishedJobs } from '../../lib/finishedJobs'
 import { isWails } from '../../lib/api/_client'
 import SystemStats from '../../components/SystemStats'
 
@@ -15,100 +18,36 @@ function StatusBadge({ status }) {
   return <span className={`status-badge status-${status}`}>{t(`status.${status}`)}</span>
 }
 
-function elapsed(startedAt, t) {
-  if (!startedAt) return '—'
-  const sec = Math.floor((new Date() - new Date(startedAt)) / 1000)
-  if (sec < 60) return `${sec}${t('time.seconds')}`
-  if (sec < 3600) return `${Math.floor(sec / 60)}${t('time.minutes')}${sec % 60}${t('time.seconds')}`
-  return `${Math.floor(sec / 3600)}${t('time.hours')}${Math.floor((sec % 3600) / 60)}${t('time.minutes')}`
-}
-
-function duration(startedAt, completedAt, t) {
-  if (!startedAt || !completedAt) return '—'
-  const sec = Math.floor((new Date(completedAt) - new Date(startedAt)) / 1000)
-  if (sec < 60) return `${sec}${t('time.seconds')}`
-  if (sec < 3600) return `${Math.floor(sec / 60)}${t('time.minutes')}${sec % 60}${t('time.seconds')}`
-  return `${Math.floor(sec / 3600)}${t('time.hours')}${Math.floor((sec % 3600) / 60)}${t('time.minutes')}`
-}
-
-function formatETA(iso, t) {
-  if (!iso) return null
-  const d = new Date(iso)
-  const diffSec = Math.floor((d - new Date()) / 1000)
-  if (diffSec <= 0) return t('queue.almostComplete')
-  if (diffSec < 60) return `約${diffSec}${t('time.seconds')}後`
-  if (diffSec < 3600) return `約${Math.floor(diffSec / 60)}${t('time.minutes')}後`
-  return `約${Math.floor(diffSec / 3600)}${t('time.hours')}${Math.floor((diffSec % 3600) / 60)}${t('time.minutes')}後`
-}
-
-function subFramePct(q) {
-  const sample = Math.max(0, q.now_sample - 1)
-  if (q.total_tiles > 0 && q.total_samples > 0) {
-    const done  = q.now_tile * q.total_samples + sample
-    return done / (q.total_tiles * q.total_samples)
-  }
-  if (q.total_samples > 0) return sample / q.total_samples
-  return 0
-}
-
-function ProgressCell({ q }) {
+// 見ている間に終わったジョブの行。待っていた行の位置のまま、結果へ移れるようにする。
+//   entry … lib/finishedJobs の { item, job }。job が取れるまでは消える直前の表示のまま
+function FinishedRow({ entry: { item, job }, navigate }) {
   const { t } = useTranslation()
-  const isRunning = q.status === 'running'
-  const isWaiting = q.status === 'waiting' || q.status === 'recovering'
-  const isSamplesComparison = q.job_type === 'samples_comparison'
-
-  if (isSamplesComparison) {
-    const total = q.end_frame || 1
-    const done = q.now_frame || 0
-    const pct = Math.min(99.99, (done / total) * 100)
-    const pctText = pct.toFixed(2)
-    const label = isWaiting
-      ? t('queue.samplesComparison', { total })
-      : isRunning
-        ? `sample ${done}/${total} (${q.log1 || ''}) ${pctText}%`
-        : `sample ${done}/${total}`
-    const eta = isRunning ? formatETA(q.expected_at, t) : null
-    const logText = q.log2 || ''
-    return (
-      <td className="queue-progress-cell" style={{ width: 300, minWidth: 300, maxWidth: 300 }}>
-        <div className="progress-bar-track">
-          <div className="progress-bar-fill" style={{ width: `${pctText}%` }} />
-        </div>
-        <div className="progress-meta">
-          <span className="progress-frame">{label}</span>
-          {eta && <span className="progress-ave">{eta}</span>}
-        </div>
-        <div className="progress-log" title={logText}>{logText}</div>
-      </td>
-    )
-  }
-
-  const totalFrames = Math.max(1, q.end_frame - q.start_frame + 1)
-  const hasFrame   = isRunning && q.now_frame > 0 && q.frame_active
-  const framesDone = hasFrame ? q.now_frame - q.start_frame : 0
-
-  const pct = hasFrame
-    ? Math.min(99.99, ((framesDone + subFramePct(q)) / totalFrames) * 100)
-    : 0
-  const pctText = pct.toFixed(2)
-
-  const aveText = isRunning && q.average_sec > 0 ? ` ${q.average_sec.toFixed(1)}${t('queue.secondsPerFrame')}` : ''
-  const frameText = isWaiting ? `${q.start_frame}–${q.end_frame}f`
-                  : hasFrame  ? `${q.now_frame}f (${q.start_frame}–${q.end_frame}${aveText})`
-                  : isRunning ? `${t('queue.preparing')}${q.start_frame}–${q.end_frame}f)`
-                  :             `${q.start_frame}–${q.end_frame}f`
-
-  const logText = q.log2 || ''
+  const q = job
+    ? { ...item, name: job.name, status: job.status || item.status, log2: job.status === 'error' ? job.error_msg : '' }
+    : item
   return (
-    <td className="queue-progress-cell" style={{ width: 300, minWidth: 300, maxWidth: 300 }}>
-      <div className="progress-bar-track">
-        <div className="progress-bar-fill" style={{ width: `${pctText}%` }} />
-      </div>
-      <div className="progress-meta">
-        <span className="progress-frame">{frameText}</span>
-      </div>
-      <div className="progress-log" title={logText}>{logText}</div>
-    </td>
+    <tr className={q.status === 'error' ? 'row-error' : ''}>
+      <td>
+        <button className="link-btn" onClick={() => navigate && navigate('job', {
+          ...(job ? { job } : { jobID: item.id }),
+          initialTab: 'render',
+          backPage: 'queue',
+          backParams: {},
+        })}>
+          {q.name || '—'}
+        </button>
+      </td>
+      <td className="col-status"><StatusBadge status={q.status} /></td>
+      <td className="queue-progress-cell"><QueueProgress q={q} /></td>
+      <td className="col-datetime date-cell">
+        <div>{formatDate(job?.started_at || item.started_at)}</div>
+        {job?.completed_at && <div className="cell-sub">{formatDate(job.completed_at)}</div>}
+      </td>
+      <td className="col-duration duration-cell">
+        {job ? formatDuration(job.started_at, job.completed_at, t) : elapsed(item.started_at, t)}
+      </td>
+      <td className="col-action"></td>
+    </tr>
   )
 }
 
@@ -119,12 +58,26 @@ function ActiveTab({ navigate }) {
   const [items, setItems]           = useState([])
   const [confirmId, setConfirmId]   = useState(null)
   const [cancelling, setCancelling] = useState(false)
+  const finished = useFinishedJobs()
+  const shownRef = useRef([])               // いま出している一覧（消えたものを見つける）
+  const seqRef   = useRef({ sent: 0, shown: 0 })
 
   const load = useCallback(() => {
+    const seq = ++seqRef.current.sent
     QueueApi.listItems()
-      .then(list => setItems(list || []))
+      .then(res => {
+        // 定期の取得とイベントの取得が重なり、古い返事があとから届くことがある
+        if (seq < seqRef.current.shown) return
+        seqRef.current.shown = seq
+        const list = res || []
+        addFinished(shownRef.current.filter(q => !list.some(n => n.id === q.id)))
+        shownRef.current = list
+        setItems(list)
+      })
       .catch(err => showError(String(err)))
   }, [])
+
+  useEffect(() => { refreshFinished() }, [])
 
   useEffect(() => { load() }, [load])
 
@@ -150,9 +103,17 @@ function ActiveTab({ navigate }) {
 
   const confirmItem = items.find(q => q.id === confirmId)
 
+  // ID は登録順（UUID v7）。終わった行も、待っていたときの位置に残す
+  // （終わったものを足すのと items の更新は別々に描画されるので、その間に両方へ出さない）
+  const rows = [
+    ...items.filter(q => !finished.some(e => e.item.id === q.id)).map(item => ({ item })),
+    ...finished.map(entry => ({ item: entry.item, entry })),
+  ]
+    .sort((a, b) => (a.item.id < b.item.id ? -1 : 1))
+
   return (
     <>
-      {items.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="empty-msg">{t('queue.noJobs')}</p>
       ) : (
         <table className="queue-table">
@@ -167,12 +128,14 @@ function ActiveTab({ navigate }) {
             </tr>
           </thead>
           <tbody>
-            {items.map(q => (
+            {rows.map(({ item: q, entry }) => entry ? (
+              <FinishedRow key={q.id} entry={entry} navigate={navigate} />
+            ) : (
               <tr key={q.id} className={q.status === 'running' ? 'row-running' : ''}>
                 <td>
                   <button className="link-btn" onClick={() => navigate && navigate('job', {
                     jobID: q.id,
-                    initialTab: 'detail',
+                    initialTab: 'render',
                     backPage: 'queue',
                     backParams: {},
                   })}>
@@ -180,7 +143,7 @@ function ActiveTab({ navigate }) {
                   </button>
                 </td>
                 <td className="col-status"><StatusBadge status={q.status} /></td>
-                <ProgressCell q={q} />
+                <td className="queue-progress-cell"><QueueProgress q={q} /></td>
                 <td className="col-datetime date-cell">
                   <div>{formatDate(q.started_at)}</div>
                   {q.expected_at && <div className="cell-sub">{formatDate(q.expected_at)}</div>}
@@ -316,7 +279,7 @@ function HistoryTab({ navigate }) {
                   <td className="col-c num-cell">{(j.resolution_x > 0 && j.resolution_y > 0) ? `${j.resolution_x}×${j.resolution_y}` : '—'}</td>
                   <td className="col-c date-cell">{formatDateFull(j.started_at)}</td>
                   <td className="col-c date-cell">{formatDateFull(j.completed_at)}</td>
-                  <td className="duration-cell">{duration(j.started_at, j.completed_at, t)}</td>
+                  <td className="duration-cell">{formatDuration(j.started_at, j.completed_at, t)}</td>
                 </tr>
               )})}
             </tbody>
@@ -337,6 +300,7 @@ function HistoryTab({ navigate }) {
 function QueuePage({ navigate }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState('active')
+  const finished = useFinishedJobs()
 
   return (
     <div className="page">
@@ -353,15 +317,18 @@ function QueuePage({ navigate }) {
         >
           {t('tabs.history')}
         </button>
-        {isWails() && (
-          <button
-            className="btn btn-outline btn-sm"
-            style={{ marginLeft: 'auto' }}
-            onClick={() => QueueApi.openMiniMonitor()}
-          >
-            {t('menu.miniMonitor')}
-          </button>
-        )}
+        <div className="tab-nav-actions">
+          {tab === 'active' && finished.length > 0 && (
+            <button className="btn btn-outline btn-sm" title={t('queue.clearFinishedTitle')} onClick={clearFinished}>
+              {t('queue.clearFinished')}
+            </button>
+          )}
+          {isWails() && (
+            <button className="btn btn-outline btn-sm" onClick={() => QueueApi.openMiniMonitor()}>
+              {t('menu.miniMonitor')}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="tab-content">

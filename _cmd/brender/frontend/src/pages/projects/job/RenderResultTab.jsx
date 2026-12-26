@@ -8,12 +8,14 @@ import { MdLoop } from 'react-icons/md'
 import { isVideoFile, hasJobData } from './jobFiles'
 import { useMoviePlayer } from './useMoviePlayer'
 import MovieCreateDialog from './MovieCreateDialog'
+import JobProgress from './JobProgress'
 
 const DEFAULT_PLAY_FPS = 30
 
 // 実行結果の「レンダリング結果」タブ。出力の連番画像をスライダーで送り、再生できる。
 // editor 以上はいま出している画像をワークスペースのサムネイルにでき、runner 以上は連番から動画を作れる。
-export default function RenderResultTab({ job, role }) {
+//   queueItem … まだ終わっていないとき、このジョブのキュー（進捗）。画像の代わりに出す
+export default function RenderResultTab({ job, queueItem, role }) {
   const { t } = useTranslation()
   const { showToast } = useToast()
   const { showError } = useMessage()
@@ -49,14 +51,16 @@ export default function RenderResultTab({ job, role }) {
       .then(env => { if (alive && env?.ffmpeg_fps > 0) setPlayFps(env.ffmpeg_fps) })
       .catch(() => {})
     return () => { alive = false }
-  }, [job])
+  }, [job?.id, job?.fps])
 
+  // job はほかのジョブが終わったときにも取り直される。出力が変わるときだけ読み直す（再生や位置を戻さない）
+  const hasData = hasJobData(job?.data_status)
   useEffect(() => {
     if (!job) return
     stopPlay()
     shownPathRef.current = ''
     setLoadingList(true); setImages([]); setIndex(0); setImgSrc(''); setMoviePath('')
-    if (hasJobData(job.data_status)) {
+    if (hasData) {
       QueueApi.listJobImages({ id: job.id })
         .then(list => { setImages(list || []); setLoadingList(false) })
         .catch(err => { showError(String(err)); setLoadingList(false) })
@@ -70,7 +74,7 @@ export default function RenderResultTab({ job, role }) {
         if (movie) setMoviePath(movie.path)
       })
       .catch(err => { console.error('[RenderResultTab] listJobFiles error:', err) })
-  }, [job])
+  }, [job?.id, job?.status, hasData])
 
   // 止まっている間: 選んだフレームを読み込んで出す
   useEffect(() => {
@@ -213,7 +217,14 @@ export default function RenderResultTab({ job, role }) {
         {loadingList && <div className="image-viewer-loading">{t('common.loading')}</div>}
         {imgSrc && <img src={imgSrc} alt={filename} className="image-viewer-img" />}
         {!loadingList && !imgSrc && images.length === 0 && (
-          <div className="image-viewer-empty">{t('viewer.noImages')}</div>
+          queueItem ? <JobProgress item={queueItem} />
+          : !job.status ? <div className="image-viewer-loading">{t('common.loading')}</div>
+          : (
+            <div className="image-viewer-empty">
+              {t('viewer.noImages')}
+              {job.status === 'error' && job.error_msg && <div className="job-detail-error">{job.error_msg}</div>}
+            </div>
+          )
         )}
       </div>
 

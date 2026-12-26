@@ -93,8 +93,9 @@ App.jsx
       ※ fileID が無く workspaceID だけで来た場合は、ワークスペースからファイルを引く
     JobPage                (/job)
       tabs: レンダリング結果 / データ表示 / 詳細（中身は job/）
+      終わっていない間は、レンダリング結果にそのジョブの進捗を出す（job/JobProgress）
     QueuePage              (/queue)
-      tabs: キュー（waiting/running 一覧、登録順昇順） / 実行履歴
+      tabs: キュー（waiting/running 一覧、登録順昇順。見ている間に終わったものも残る） / 実行履歴
     SettingsPage           (/settings)
       tabs: 環境 / Blender
 ```
@@ -108,11 +109,12 @@ After `Enqueue()` succeeds, the app navigates to the queue page (`navigate('queu
 | 部品・関数 | 中身 |
 |---|---|
 | `components/RenderConfirmDialog` | レンダリングの確認（前回との比較・「同じ設定でもう一度」の警告）。ワークスペースの実行ボタンと一覧の「▶」の両方 |
+| `components/QueueProgress` | キュー1件の進捗（バー・フレーム・ログ）。キュー画面と実行結果の両方 |
 | `components/ThumbnailPicker` | クリックで差し替えるサムネイル欄（ファイル設定・ワークスペース） |
 | `lib/blendSelections.js` | 保存してあったシーン・カメラ・エンジンが .blend に今もあるか（ファイル設定・ワークスペース設定） |
 | `lib/roles.js` | ロールの強さ `roleAtLeast(role, 'runner')` など（下の「権限によるUI制御」） |
 
-QueuePage の進捗バー計算式・ProcessingWriter 由来の進捗フィールド（`now_tile` / `total_samples` / `frame_active` など）の意味は Skill `brender-render-pipeline` を参照。
+進捗バーの計算式・終わったジョブの残し方・ProcessingWriter 由来の進捗フィールド（`now_tile` / `total_samples` / `frame_active` など）の意味は Skill `brender-render-pipeline` を参照。
 
 ### ファイル一覧タイル表示 (`WorkspaceTab.jsx`)
 - デフォルト表示: カード（タイル）表示

@@ -48,7 +48,8 @@ export default function DataViewTab({ job, role }) {
     QueueApi.listJobFiles({ id: job.id })
       .then(list => { setFiles(list || []); setLoading(false) })
       .catch(err => { showError(String(err)); setLoading(false) })
-  }, [job])
+    // job はほかのジョブが終わったときにも取り直される。出力が変わるときだけ読み直す（選択を消さない）
+  }, [job?.id, job?.status, job?.data_status])
 
   const selectableFiles = files.filter(f => !f.is_dir)
   const allSelected     = selectableFiles.length > 0 && selectableFiles.every(f => selected.has(f.path))

@@ -5,9 +5,9 @@ description: >
   MaxConcurrentJobs）、起動時キューリカバリ（RecoverStaleQueues・interrupted/recovering ステータス）、
   ProcessingWriter による Blender 標準出力のリアルタイムパース（Blender 4.x/5.x、Cycles/EEVEE/Workbench
   のエンジン別フレーム検出・タイル/サンプル進捗・ETA 計算）、進捗トラッキング（exec/progress.go）、
-  QueuePage の進捗バー計算式、サムネイル自動生成（api/thumbnail.go）、CLI ターミナル表示を扱う。
+  進捗バー計算式（queueProgress.js）・終わったジョブの見せ方、サムネイル自動生成（api/thumbnail.go）、CLI ターミナル表示を扱う。
   api/queue*.go・api/schedule.go・api/job*.go・api/thumbnail.go・exec/writer.go・exec/progress.go・_cmd/brender-tool/・
-  QueuePage.jsx を変更するとき、またはキュー・レンダリング進捗・ジョブステータス・リカバリ・
+  QueuePage.jsx・finishedJobs.js・useQueueItem.js を変更するとき、またはキュー・レンダリング進捗・ジョブステータス・リカバリ・
   サムネイルに関する作業のときは必ずこのSkillを参照すること。
 ---
 
@@ -150,21 +150,31 @@ Parses Blender's stdout/stderr in real time. Thread-safe — `Result()` returns 
 
 `RegisterProgress(id, pw)` / `GetProgress(id)` / `UnregisterProgress(id)` — in-memory map keyed by Queue ID. `ListQueueItems()` in `api/queue.go` attaches live progress fields (`NowFrame`, `NowTile`, `TotalTiles`, `NowSample`, `TotalSamples`, `FrameActive`, `AverageSec`, `ExpectedAt`, `Log1`, `Log2`) to `QueueItem` for the frontend.
 
-## Frontend progress bar (`QueuePage.jsx`)
+## Frontend progress bar (`src/lib/queueProgress.js`・`src/components/QueueProgress.jsx`)
+
+計算は `queueProgress.js`（`subFramePct` / `progressPct` / `elapsed` / `formatETA`）、バー・フレーム・ログの表示は `QueueProgress` に集めてある。キュー画面・実行結果（`job/JobProgress`）が共用し、ミニモニターは `subFramePct` を使う。ページ側に計算式を書かない。
 
 ```js
-// Sub-frame progress 0.0–1.0
-function subFramePct(q) {
-  if (q.total_tiles > 0 && q.total_samples > 0)
-    return (q.now_tile * q.total_samples + q.now_sample) / (q.total_tiles * q.total_samples)
-  if (q.total_samples > 0)
-    return q.now_sample / q.total_samples
-  return 0
-}
-// Overall % (capped at 99.99 while running)
+// Sub-frame progress 0.0–1.0（now_sample は処理中のサンプルなので 1 引く）
+const sample = Math.max(0, q.now_sample - 1)
+if (q.total_tiles > 0 && q.total_samples > 0)
+  return (q.now_tile * q.total_samples + sample) / (q.total_tiles * q.total_samples)
+if (q.total_samples > 0) return sample / q.total_samples
+return 0
+// Overall %（実行中は 99.99 で止め、100 にするのは completed だけ）
 pct = ((framesDone + subFramePct(q)) / totalFrames) * 100
 ```
-Progress displays with 2 decimal places. Log text (`q.log2`) is shown as-is from Blender output.
+Log text (`q.log2`) is shown as-is from Blender output.
+
+## 終わったジョブの見せ方（フロント）
+
+Queue のレコードは終わると消えるので、待っていた画面から結果へ移れるようにしてある。
+
+- **キュー画面** (`src/lib/finishedJobs.js`): 「キュー」タブを開いている間に一覧から消えたジョブを `addFinished` で覚え、`getJob` で終わりの状態を取って、同じ位置（ID 順）に行を残す。別の画面にいる間に終わったものは足さない。覚えるのはモジュールの変数なので、結果を見て戻っても残り、「完了分を消す」かアプリの終了・再読み込みで消える。タブを開くたびに `refreshFinished` で取り直し、取れないもの（削除済み・権限なし）は外す
+- `addFinished`（`useSyncExternalStore`）と一覧の `setItems` は別々に描画される。その間に同じジョブを2行出さないよう、一覧の側から終わったものを除く
+- 定期の取得と `queue:changed` の取得は重なる。古い返事で行を戻さないよう、通し番号で捨てる
+- **実行結果** (`job/useQueueItem.js`): `job.status` が空（終わっていない）の間だけ `listItems` からそのジョブの分を取り、「レンダリング結果」タブの画像の場所に進捗を出す。キューから消えたら `getJob` で取り直し、画像に替わる
+- JobPage の `job` は、ほかのジョブが終わったとき（`queue:changed`）にも新しいオブジェクトになる。タブの `useEffect` の依存に `job` をそのまま入れない（再生や選択が初めに戻る）。`job?.id`・`job?.status`・`job?.data_status` など要る値を入れる
 
 ## シーン・エンジンの取得
 
