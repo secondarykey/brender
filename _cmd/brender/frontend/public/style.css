@@ -366,6 +366,12 @@ body {
   margin-bottom: 12px;
 }
 
+.tab-nav-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .tab-btn {
   height: 34px;
   padding: 0 16px;
@@ -2539,6 +2545,29 @@ textarea.form-input {
 }
 .job-page-viewer .image-viewer-body {
   height: 55vh;
+}
+
+/* 終わっていないジョブの進捗（画像が出る場所に出す） */
+.job-progress {
+  width: min(560px, 90%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.job-progress-bar { width: 100%; }
+.job-progress-times {
+  display: flex;
+  gap: 40px;
+  text-align: center;
+  font-size: 0.86rem;
+  color: rgba(var(--fg),0.7);
+  font-variant-numeric: tabular-nums;
+}
+.job-progress-label {
+  font-size: 0.75rem;
+  color: rgba(var(--fg),0.45);
+  margin-bottom: 2px;
 }
 
 /* ── データ表示タブ ──────────────────────────────────── */

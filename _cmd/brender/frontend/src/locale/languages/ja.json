@@ -283,7 +283,9 @@
     "almostComplete": "間もなく完了",
     "preparing": "準備中... (",
     "secondsPerFrame": "秒/f",
-    "samplesComparison": "サンプル比較 ({{total}}種)"
+    "samplesComparison": "サンプル比較 ({{total}}種)",
+    "clearFinished": "完了分を消す",
+    "clearFinishedTitle": "終わったジョブをこの一覧から消します（実行履歴と出力は残ります）"
   },
   "jobManagement": {
     "totalJobs": "全{{count}}件",

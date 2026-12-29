@@ -5,15 +5,15 @@ description: >
   MaxConcurrentJobs）、起動時キューリカバリ（RecoverStaleQueues・interrupted/recovering ステータス）、
   ProcessingWriter による Blender 標準出力のリアルタイムパース（Blender 4.x/5.x、Cycles/EEVEE/Workbench
   のエンジン別フレーム検出・タイル/サンプル進捗・ETA 計算）、進捗トラッキング（exec/progress.go）、
-  QueuePage の進捗バー計算式、サムネイル自動生成（api/thumbnail.go）、CLI ターミナル表示を扱う。
+  進捗バー計算式（queueProgress.js）・終わったジョブの見せ方、サムネイル自動生成（api/thumbnail.go）、CLI ターミナル表示を扱う。
   api/queue*.go・api/schedule.go・api/job*.go・api/thumbnail.go・exec/writer.go・exec/progress.go・_cmd/brender-tool/・
-  QueuePage.jsx を変更するとき、またはキュー・レンダリング進捗・ジョブステータス・リカバリ・
+  QueuePage.jsx・finishedJobs.js・useQueueItem.js を変更するとき、またはキュー・レンダリング進捗・ジョブステータス・リカバリ・
   サムネイルに関する作業のときは必ずこのSkillを参照すること。
 ---
 
 # Brender レンダリングパイプライン詳細
 
-Queue/Job のステータス一覧・データモデルはルートの `AGENTS.md` を参照。このSkillは実装の詳細仕様を扱う。
+Queue/Job のステータス一覧・データモデルは Skill `brender-data-model` を参照。このSkillは実装の詳細仕様を扱う。
 
 ## サムネイル自動生成 (`api/thumbnail.go`)
 
@@ -31,6 +31,11 @@ Queue/Job のステータス一覧・データモデルはルートの `AGENTS.m
 - 中央配置、JPEG quality 85
 
 **パス解決** (`thumbnailPath`): サムネイル種別（プロジェクト/ファイル/ワークスペース）ごとの `thumbnail.jpg` のパスを返す共通ヘルパー。無ければ完了ジョブ出力から生成する。取得・設定（`Set*From*` の元の画像）・HTTP 配信で共用する。
+
+**書き込みと排他**: ジョブが終わると、ワークスペースの一覧とパネルなどが同じサムネイルを同時に取りに来る。`thumbnail.jpg` は「有れば完成している」とみなされるので、直接書かない。
+- 無いときに作るのは `ensureThumbnail`、設定で置き換えるのは `saveThumbnail`。どちらもパスごとのロック（`lockThumbnail`）を取る。同時に来た分は最初の1つが作り、ほかは待って使う
+- `writeJPEG` が一時ファイル（`thumbnail-*.tmp`）に書き終えてから置き換える。Windows では読んでいる間は置き換えられないので、少し待ってやり直す
+- `thumbnailRef` の base64 の読み取りも同じロックを取る（置き換えの瞬間は開けない）
 
 **返す形は2つ。決めるのは `thumbnailRef` だけ**（呼び出し元で分けない。サービスに分かれ道を書かない）:
 - `GetFileThumbnail` / `GetProjectThumbnail` / `GetWorkspaceThumbnail`（ctx で権限を見る）と `Set*Thumbnail*` は、どれも最後に `thumbnailRef(ctx, path, ...)` を通す
@@ -150,25 +155,57 @@ Parses Blender's stdout/stderr in real time. Thread-safe — `Result()` returns 
 
 `RegisterProgress(id, pw)` / `GetProgress(id)` / `UnregisterProgress(id)` — in-memory map keyed by Queue ID. `ListQueueItems()` in `api/queue.go` attaches live progress fields (`NowFrame`, `NowTile`, `TotalTiles`, `NowSample`, `TotalSamples`, `FrameActive`, `AverageSec`, `ExpectedAt`, `Log1`, `Log2`) to `QueueItem` for the frontend.
 
-## Frontend progress bar (`QueuePage.jsx`)
+## Frontend progress bar (`src/lib/queueProgress.js`・`src/components/QueueProgress.jsx`)
+
+計算は `queueProgress.js`（`subFramePct` / `progressPct` / `elapsed` / `formatETA`）、バー・フレーム・ログの表示は `QueueProgress` に集めてある。キュー画面・実行結果（`job/JobProgress`）が共用し、ミニモニターは `subFramePct` を使う。ページ側に計算式を書かない。
 
 ```js
-// Sub-frame progress 0.0–1.0
-function subFramePct(q) {
-  if (q.total_tiles > 0 && q.total_samples > 0)
-    return (q.now_tile * q.total_samples + q.now_sample) / (q.total_tiles * q.total_samples)
-  if (q.total_samples > 0)
-    return q.now_sample / q.total_samples
-  return 0
-}
-// Overall % (capped at 99.99 while running)
+// Sub-frame progress 0.0–1.0（now_sample は処理中のサンプルなので 1 引く）
+const sample = Math.max(0, q.now_sample - 1)
+if (q.total_tiles > 0 && q.total_samples > 0)
+  return (q.now_tile * q.total_samples + sample) / (q.total_tiles * q.total_samples)
+if (q.total_samples > 0) return sample / q.total_samples
+return 0
+// Overall %（実行中は 99.99 で止め、100 にするのは completed だけ）
 pct = ((framesDone + subFramePct(q)) / totalFrames) * 100
 ```
-Progress displays with 2 decimal places. Log text (`q.log2`) is shown as-is from Blender output.
+Log text (`q.log2`) is shown as-is from Blender output.
+
+## 終わったジョブの見せ方（フロント）
+
+Queue のレコードは終わると消えるので、待っていた画面から結果へ移れるようにしてある。
+
+- **キュー画面** (`src/lib/finishedJobs.js`): 「キュー」タブを開いている間に一覧から消えたジョブを `addFinished` で覚え、`getJob` で終わりの状態を取って、同じ位置（ID 順）に行を残す。別の画面にいる間に終わったものは足さない。覚えるのはモジュールの変数なので、結果を見て戻っても残り、「完了分を消す」かアプリの終了・再読み込みで消える。タブを開くたびに `refreshFinished` で取り直し、取れないもの（削除済み・権限なし）は外す
+- `addFinished`（`useSyncExternalStore`）と一覧の `setItems` は別々に描画される。その間に同じジョブを2行出さないよう、一覧の側から終わったものを除く
+- 定期の取得と `queue:changed` の取得は重なる。古い返事で行を戻さないよう、通し番号で捨てる
+- **実行結果** (`job/useQueueItem.js`): `job.status` が空（終わっていない）の間だけ `listItems` からそのジョブの分を取り、「レンダリング結果」タブの画像の場所に進捗を出す。キューから消えたら `getJob` で取り直し、画像に替わる
+- JobPage の `job` は、ほかのジョブが終わったとき（`queue:changed`）にも新しいオブジェクトになる。タブの `useEffect` の依存に `job` をそのまま入れない（再生や選択が初めに戻る）。`job?.id`・`job?.status`・`job?.data_status` など要る値を入れる
+
+## シーン・エンジンの取得
+
+- `BlenderApi.getScenes({ installID, fileID })` — runs `exec.RunTool()` (Python `--tool` script) on the `.blend` file to extract scene names.
+- `BlenderApi.getEngines({ installID })` — runs `blender -E help -b` and parses the engine list.
+- Both fall back to `model.FirstBlender()` when `installID == 0`.
 
 ## RunTool 結果キャッシュ (`exec/toolcache.go`)
 
 `RunTool()` の解析結果 `Tool` を `(cmd, filePath)` キー + ファイル更新時刻でインメモリキャッシュする。Blender 起動は数秒かかるため、同一 `.blend` への `ResolveScene` / `GetToolData` / `getScenes` 等の重複起動を排除する。特にファイル登録時のサムネイル生成（`GetToolData`（Packチェック）→ `CreateDefaultWorkspace` → `TestEnqueue` 内の `ResolveScene`）が1回の Blender 起動で済む。ファイルが編集されると mtime が変わり自動的にキャッシュミスになる。明示的な破棄は `exec.InvalidateToolCache(cmd, filePath)`。
+
+## CLI のオプション (`_cmd/brender-tool/`)
+
+```bash
+go build -o brender-tool ./_cmd/brender-tool/
+
+brender-tool [-b <blender>] [-S <scene>] [-E <engine>] [-s <start>] [-e <end>] [-o <outdir>] [-v] [-a] <file.blend>
+#   -b   Blender executable path (default: $BRENDER_BLENDER, then "blender")
+#   -S   Scene name / -E   Render engine (e.g. CYCLES, BLENDER_EEVEE)
+#   -s/-e  Start/end frame (default: read from .blend via --tool)
+#   -o   Output directory
+#   -v   Verbose: pipe all Blender stdout directly to terminal
+#   -a   Analysis mode: render a 3-frame sample to estimate time
+#   --engines / --scenes  List engines / scenes and exit
+#   -version  Print version and exit（リリースは -ldflags "-X main.version=X.Y.Z" で入る。無ければ dev (コミット)）
+```
 
 ## CLI terminal display (`_cmd/brender-tool/main.go`)
 

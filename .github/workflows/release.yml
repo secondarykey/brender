@@ -204,7 +204,7 @@ jobs:
         merge-multiple: true
 
     - name: Create GitHub Release
-      uses: softprops/action-gh-release@v2
+      uses: softprops/action-gh-release@v3
       with:
         # タグは tag のジョブ(または手元)で打ってあるものを使う
         tag_name: ${{ needs.tag.outputs.tag }}

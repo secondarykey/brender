@@ -83,17 +83,12 @@ tasks:
   generate:bindings:
     label: generate:bindings (BUILD_FLAGS={{.BUILD_FLAGS}})
     summary: Generates bindings for the frontend
+    # macOS の universal は arm64・amd64 の build を並列に呼ぶ。同時に作り直してぶつからないように 1 回だけにする
+    run: once
     deps:
       - task: go:mod:tidy
-    sources:
-      - "**/*.[jt]s"
-      - exclude: frontend/**/*
-      - frontend/bindings/**/*  # Rerun when switching between dev/production mode causes changes in output
-      - "**/*.go"
-      - go.mod
-      - go.sum
-    generates:
-      - frontend/bindings/**/*
+    # sources・generates は書かず、毎回作り直す。"**/*.go" はこのディレクトリの中しか見ず、
+    # ルートの Go(go.mod の replace => ../../)だけを変えたときに古い bindings のまま飛ばされるため
     cmds:
       - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true
 

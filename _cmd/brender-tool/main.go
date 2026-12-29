@@ -209,6 +209,11 @@ func printTool(f string) error {
 
 func rendering(f string) error {
 
+	output, err := resolveOutput(output)
+	if err != nil {
+		return xerrors.Errorf("resolveOutput() error: %w", err)
+	}
+
 	b, err := createBlenderWithTool(f)
 	if err != nil {
 		return xerrors.Errorf("createBlender() error: %w", err)

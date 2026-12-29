@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/anthonynsimon/bild/blur"
 	"github.com/secondarykey/brender/model"
@@ -35,36 +37,16 @@ func thumbnailPath(projectID, fileID, workspaceID string) (string, bool) {
 
 	switch {
 	case workspaceID != "":
-		dir := filepath.Join(baseDir, projectID, fileID, workspaceID)
-		p := filepath.Join(dir, "thumbnail.jpg")
-		if _, err := os.Stat(p); err == nil {
-			return p, true
-		}
-		job, err := model.GetLatestJobForThumbnail(workspaceID)
-		if err != nil || job == nil {
-			return "", false
-		}
-		img, _ := findFirstImage(job.OutputDir)
-		if img == "" || convertToJPEG(img, dir, p) != nil {
-			return "", false
-		}
-		return p, true
+		p := filepath.Join(baseDir, projectID, fileID, workspaceID, "thumbnail.jpg")
+		return p, ensureThumbnail(p, func() (*model.Job, error) {
+			return model.GetLatestJobForThumbnail(workspaceID)
+		})
 
 	case fileID != "":
-		dir := filepath.Join(baseDir, projectID, fileID)
-		p := filepath.Join(dir, "thumbnail.jpg")
-		if _, err := os.Stat(p); err == nil {
-			return p, true
-		}
-		job, err := model.GetLatestTestJobByFile(fileID)
-		if err != nil || job == nil {
-			return "", false
-		}
-		img, _ := findFirstImage(job.OutputDir)
-		if img == "" || convertToJPEG(img, dir, p) != nil {
-			return "", false
-		}
-		return p, true
+		p := filepath.Join(baseDir, projectID, fileID, "thumbnail.jpg")
+		return p, ensureThumbnail(p, func() (*model.Job, error) {
+			return model.GetLatestTestJobByFile(fileID)
+		})
 
 	default:
 		p := filepath.Join(baseDir, projectID, "thumbnail.jpg")
@@ -75,11 +57,49 @@ func thumbnailPath(projectID, fileID, workspaceID string) (string, bool) {
 	}
 }
 
+// thumbnailLocks は thumbnail.jpg のパスごとの *sync.Mutex。作る・置き換える・読む処理を1つずつにする。
+var thumbnailLocks sync.Map
+
+func lockThumbnail(path string) (unlock func()) {
+	v, _ := thumbnailLocks.LoadOrStore(path, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// ensureThumbnail は path のサムネイルが無ければ、latestJob のジョブの出力から作る。用意できたかを返す。
+// ジョブが終わると、画面の複数の場所（ワークスペースの一覧とパネルなど）が同じサムネイルを同時に取りに来る。
+// 作るのは最初の1つだけで、ほかは出来上がりを待って使う。
+func ensureThumbnail(path string, latestJob func() (*model.Job, error)) bool {
+	if _, err := os.Stat(path); err == nil {
+		return true
+	}
+	defer lockThumbnail(path)()
+	// 待っている間に出来ていれば、それを使う
+	if _, err := os.Stat(path); err == nil {
+		return true
+	}
+	job, err := latestJob()
+	if err != nil || job == nil {
+		return false
+	}
+	img, _ := findFirstImage(job.OutputDir)
+	return img != "" && convertToJPEG(img, path) == nil
+}
+
+// saveThumbnail は画像 src を変換して path のサムネイルにする（あれば置き換える）。
+func saveThumbnail(src, path string) error {
+	defer lockThumbnail(path)()
+	return convertToJPEG(src, path)
+}
+
 // thumbnailRef は path のサムネイルを画面へ渡す形にする。ウィンドウには base64 のデータ URI、
 // ブラウザには URL（GET /thumbnail）。URL ならブラウザのキャッシュ（304）が効く。
 // 返す形はここだけで決める（取得・設定のどの関数もここを通す）。
 func thumbnailRef(ctx context.Context, path, projectID, fileID, workspaceID string) (string, error) {
 	if !FromBrowser(ctx) {
+		// Windows では、置き換えている瞬間に開くと失敗する
+		defer lockThumbnail(path)()
 		return imageToBase64(path)
 	}
 	q := url.Values{}
@@ -215,7 +235,9 @@ func makeBlurredBackground(src image.Image, bounds image.Rectangle, srcW, srcH i
 	return canvas
 }
 
-func convertToJPEG(src, dstDir, dstPath string) error {
+// convertToJPEG は画像 src を 640×360 の JPEG に変換して dstPath に置く。
+// dstPath のロック（lockThumbnail）を取ってから呼ぶ（ensureThumbnail・saveThumbnail を使う）。
+func convertToJPEG(src, dstPath string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return xerrors.Errorf("read: %w", err)
@@ -256,17 +278,44 @@ func convertToJPEG(src, dstDir, dstPath string) error {
 
 	xdraw.BiLinear.Scale(canvas, dst_rect, src_img, bounds, xdraw.Over, nil)
 
-	if err := os.MkdirAll(dstDir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
 		return xerrors.Errorf("mkdir: %w", err)
 	}
+	return writeJPEG(dstPath, canvas)
+}
 
-	f, err := os.Create(dstPath)
+// writeJPEG は一時ファイルに書き終えてから dstPath に置き換える。
+// 有るかどうかの確認と HTTP の配信はロックを取らず「有れば完成している」とみなすので、書きかけを dstPath に見せない。
+func writeJPEG(dstPath string, img image.Image) error {
+	f, err := os.CreateTemp(filepath.Dir(dstPath), "thumbnail-*.tmp")
 	if err != nil {
 		return xerrors.Errorf("create: %w", err)
 	}
-	defer f.Close()
+	tmp := f.Name()
+	defer os.Remove(tmp) // 置き換えたあとは無いので何もしない
 
-	return jpeg.Encode(f, canvas, &jpeg.Options{Quality: 85})
+	err = jpeg.Encode(f, img, &jpeg.Options{Quality: 85})
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return xerrors.Errorf("write: %w", err)
+	}
+	// CreateTemp は 0600 で作る。ほかの出力ファイルと同じく、ほかの利用者も読めるようにする
+	if err := os.Chmod(tmp, 0644); err != nil {
+		return xerrors.Errorf("chmod: %w", err)
+	}
+
+	// Windows では、誰かが dstPath を読んでいる間は置き換えられない。読み終わるのを少し待つ
+	for i := 0; ; i++ {
+		if err = os.Rename(tmp, dstPath); err == nil {
+			return nil
+		}
+		if i >= 20 {
+			return xerrors.Errorf("rename: %w", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // SetProjectThumbnail は imagePath の画像を 640x360 JPEG に変換してプロジェクトサムネイルとして保存し、画面へ渡す形（thumbnailRef）で返す。
@@ -282,9 +331,8 @@ func SetProjectThumbnail(ctx context.Context, projectID, imagePath string) (stri
 	if err != nil {
 		return "", xerrors.Errorf("SetProjectThumbnail: %w", err)
 	}
-	thumbDir := filepath.Join(baseDir, projectID)
-	thumbPath := filepath.Join(thumbDir, "thumbnail.jpg")
-	if err := convertToJPEG(imagePath, thumbDir, thumbPath); err != nil {
+	thumbPath := filepath.Join(baseDir, projectID, "thumbnail.jpg")
+	if err := saveThumbnail(imagePath, thumbPath); err != nil {
 		return "", xerrors.Errorf("SetProjectThumbnail: %w", err)
 	}
 	return thumbnailRef(ctx, thumbPath, projectID, "", "")
@@ -306,9 +354,8 @@ func SetFileThumbnail(ctx context.Context, projectID, fileID, imagePath string) 
 	if err != nil {
 		return "", xerrors.Errorf("SetFileThumbnail: %w", err)
 	}
-	thumbDir := filepath.Join(baseDir, projectID, fileID)
-	thumbPath := filepath.Join(thumbDir, "thumbnail.jpg")
-	if err := convertToJPEG(imagePath, thumbDir, thumbPath); err != nil {
+	thumbPath := filepath.Join(baseDir, projectID, fileID, "thumbnail.jpg")
+	if err := saveThumbnail(imagePath, thumbPath); err != nil {
 		return "", xerrors.Errorf("SetFileThumbnail: %w", err)
 	}
 	return thumbnailRef(ctx, thumbPath, projectID, fileID, "")
@@ -330,9 +377,8 @@ func SetWorkspaceThumbnail(ctx context.Context, projectID, fileID, workspaceID, 
 	if err != nil {
 		return "", xerrors.Errorf("SetWorkspaceThumbnail: %w", err)
 	}
-	thumbDir := filepath.Join(baseDir, projectID, fileID, workspaceID)
-	thumbPath := filepath.Join(thumbDir, "thumbnail.jpg")
-	if err := convertToJPEG(imagePath, thumbDir, thumbPath); err != nil {
+	thumbPath := filepath.Join(baseDir, projectID, fileID, workspaceID, "thumbnail.jpg")
+	if err := saveThumbnail(imagePath, thumbPath); err != nil {
 		return "", xerrors.Errorf("SetWorkspaceThumbnail: %w", err)
 	}
 	return thumbnailRef(ctx, thumbPath, projectID, fileID, workspaceID)
@@ -357,9 +403,8 @@ func SetFileThumbnailFromWorkspace(ctx context.Context, projectID, fileID, works
 	if !ok {
 		return "", xerrors.New("サムネイルにする画像が見つかりません")
 	}
-	fileThumbDir := filepath.Join(baseDir, projectID, fileID)
-	fileThumbPath := filepath.Join(fileThumbDir, "thumbnail.jpg")
-	if err := convertToJPEG(srcPath, fileThumbDir, fileThumbPath); err != nil {
+	fileThumbPath := filepath.Join(baseDir, projectID, fileID, "thumbnail.jpg")
+	if err := saveThumbnail(srcPath, fileThumbPath); err != nil {
 		return "", xerrors.Errorf("SetFileThumbnailFromWorkspace: %w", err)
 	}
 	return thumbnailRef(ctx, fileThumbPath, projectID, fileID, "")
@@ -384,9 +429,8 @@ func SetProjectThumbnailFromFile(ctx context.Context, projectID, fileID string) 
 	if !ok {
 		return "", xerrors.New("サムネイルにする画像が見つかりません")
 	}
-	projectThumbDir := filepath.Join(baseDir, projectID)
-	projectThumbPath := filepath.Join(projectThumbDir, "thumbnail.jpg")
-	if err := convertToJPEG(srcPath, projectThumbDir, projectThumbPath); err != nil {
+	projectThumbPath := filepath.Join(baseDir, projectID, "thumbnail.jpg")
+	if err := saveThumbnail(srcPath, projectThumbPath); err != nil {
 		return "", xerrors.Errorf("SetProjectThumbnailFromFile: %w", err)
 	}
 	return thumbnailRef(ctx, projectThumbPath, projectID, "", "")

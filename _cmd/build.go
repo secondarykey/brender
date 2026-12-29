@@ -207,16 +207,21 @@ func printVersionAll(v ver) error {
 	if err != nil {
 		return err
 	}
-	out, err := exec.Command("git", "tag", "--list", "v*", "--sort=-v:refname").Output()
+	released, err := releasedVersions()
 	if err != nil {
 		return err
 	}
 	last := "-"
-	for _, t := range strings.Fields(string(out)) {
-		if _, err := parseVer(t); err == nil {
-			last = t
-			break
-		}
+	if len(released) > 0 {
+		last = "v" + released[0].String()
+	}
+	minor, err := raiseVersion(v, ver.addMinor)
+	if err != nil {
+		return err
+	}
+	major, err := raiseVersion(v, ver.addMajor)
+	if err != nil {
+		return err
 	}
 
 	state := "unreleased"
@@ -226,8 +231,8 @@ func printVersionAll(v ver) error {
 	fmt.Printf("current:          %s (%s)\n", v, state)
 	fmt.Printf("released:        %s\n", last)
 	fmt.Printf("versionup:        %s\n", next)
-	fmt.Printf("versionup minor:  %s\n", v.addMinor())
-	fmt.Printf("versionup major:  %s\n", v.addMajor())
+	fmt.Printf("versionup minor:  %s\n", minor)
+	fmt.Printf("versionup major:  %s\n", major)
 	return nil
 }
 
@@ -262,7 +267,8 @@ func cmdVersionup(args []string) error {
 		return err
 	}
 	var to ver
-	switch arg := fl.Arg(0); arg {
+	arg := fl.Arg(0)
+	switch arg {
 	case "":
 		if to, err = nextVersion(now); err != nil {
 			return err
@@ -273,9 +279,13 @@ func cmdVersionup(args []string) error {
 			return err
 		}
 	case "minor":
-		to = now.addMinor()
+		if to, err = raiseVersion(now, ver.addMinor); err != nil {
+			return err
+		}
 	case "major":
-		to = now.addMajor()
+		if to, err = raiseVersion(now, ver.addMajor); err != nil {
+			return err
+		}
 	default:
 		if to, err = parseVer(arg); err != nil {
 			return err
@@ -287,9 +297,21 @@ func cmdVersionup(args []string) error {
 		return fmt.Errorf("タグ v%s はもうあります。版を指定してください(go run ./_cmd/build.go versionup X.Y.Z)", to)
 	}
 	fmt.Printf("version: %s -> %s\n", now, to)
+	if to == now && (arg == "minor" || arg == "major") {
+		fmt.Printf("note: %s はまだ出していないので、そのまま使います(ほかの版にするなら X.Y.Z で指定する)\n", now)
+	}
 
+	// ここから先で失敗したら、書き換えたビルド情報を元に戻す(始めに変更が無いことを確かめてあるので、消えるのは自分の書き換えだけ)
+	undo := func(cause error) error {
+		dirty := changedFiles(files)
+		if len(dirty) == 0 {
+			return cause
+		}
+		fmt.Fprintln(os.Stderr, "undo: 書き換えたビルド情報を元に戻します")
+		return errors.Join(cause, run("", "git", append([]string{"checkout", "HEAD", "--"}, dirty...)...))
+	}
 	if err := writeBuildInfo(to); err != nil {
-		return err
+		return undo(err)
 	}
 
 	changed := changedFiles(files)
@@ -303,7 +325,7 @@ func cmdVersionup(args []string) error {
 		cmd = append(cmd, "--")
 		cmd = append(cmd, changed...)
 		if err := run("", "git", cmd...); err != nil {
-			return err
+			return undo(err)
 		}
 	}
 
@@ -376,10 +398,9 @@ func writeBuildInfo(v ver) error {
 		// wails3 update build-assets は build/ の下のほかのファイル(Taskfile.yml など)も作り直すことがあるので、
 		// 前に変更の無かったファイルのうち、ビルド情報でないものは元に戻す
 		before := dirtySet(filepath.Join(a.Dir, "build"))
-		if err := run(a.Dir, "wails3", "update", "build-assets",
-			"-name", a.Product, "-binaryname", a.Name, "-config", "build/config.yml", "-dir", "build"); err != nil {
-			return err
-		}
+		// 失敗しても、ビルド情報でないファイルを戻してから返す
+		updateErr := run(a.Dir, "wails3", "update", "build-assets",
+			"-name", a.Product, "-binaryname", a.Name, "-config", "build/config.yml", "-dir", "build")
 		keep := map[string]bool{}
 		for _, f := range buildInfoFiles {
 			keep[filepath.ToSlash(filepath.Join(a.Dir, f))] = true
@@ -390,8 +411,11 @@ func writeBuildInfo(v ver) error {
 			}
 			fmt.Printf("restore: %s(build-assets が書き換えたが、ビルド情報ではない)\n", f)
 			if err := run("", "git", "checkout", "--", f); err != nil {
-				return err
+				return errors.Join(updateErr, err)
 			}
+		}
+		if updateErr != nil {
+			return updateErr
 		}
 	}
 	return nil
@@ -797,6 +821,17 @@ func (v ver) addPatch() ver  { return ver{v.major, v.minor, v.patch + 1} }
 func (v ver) addMinor() ver  { return ver{v.major, v.minor + 1, 0} }
 func (v ver) addMajor() ver  { return ver{v.major + 1, 0, 0} }
 
+// less は v が o より古いか
+func (v ver) less(o ver) bool {
+	if v.major != o.major {
+		return v.major < o.major
+	}
+	if v.minor != o.minor {
+		return v.minor < o.minor
+	}
+	return v.patch < o.patch
+}
+
 func parseVer(s string) (ver, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	parts := strings.Split(s, ".")
@@ -833,6 +868,44 @@ func nextVersion(now ver) (ver, error) {
 		return now, err
 	}
 	return now.addPatch(), nil
+}
+
+// raiseVersion は minor・major を上げた版。今の版をまだ出していなければ(タグ無し)最後に出した版から数え、
+// もうそこまで上がっていれば今の版のまま(versionup minor をやり直しても 2 回上がらない)
+func raiseVersion(now ver, up func(ver) ver) (ver, error) {
+	exists, err := tagExists(now)
+	if err != nil || exists {
+		return up(now), err
+	}
+	released, err := releasedVersions()
+	if err != nil {
+		return ver{}, err
+	}
+	for _, r := range released {
+		if !r.less(now) {
+			continue
+		}
+		if to := up(r); now.less(to) {
+			return to, nil
+		}
+		return now, nil
+	}
+	return up(now), nil
+}
+
+// releasedVersions は v+版のタグがある版(新しい順)
+func releasedVersions() ([]ver, error) {
+	out, err := exec.Command("git", "tag", "--list", "v*", "--sort=-v:refname").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git tag --list: %w", err)
+	}
+	var vs []ver
+	for _, t := range strings.Fields(string(out)) {
+		if v, err := parseVer(t); err == nil {
+			vs = append(vs, v)
+		}
+	}
+	return vs, nil
 }
 
 func tagExists(v ver) (bool, error) {

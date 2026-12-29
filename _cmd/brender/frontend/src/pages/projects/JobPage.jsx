@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { QueueApi, ProjectApi, WorkspaceApi } from '../../lib/api'
 import { onAppEvent } from '../../lib/appEvents'
@@ -8,6 +8,7 @@ import JobDetailTab from './job/JobDetailTab'
 import RenderResultTab from './job/RenderResultTab'
 import DataViewTab from './job/DataViewTab'
 import { hasJobData } from './job/jobFiles'
+import { useQueueItem } from './job/useQueueItem'
 
 // ── ページ本体 ────────────────────────────────────────────
 // 実行結果（ジョブ1件）の画面。タブの中身は job/ に分けてある。
@@ -59,17 +60,14 @@ function JobPage({ job: initialJob, jobID: propJobID, navigate, backPage, backPa
     }
   }, [job?.project_id, job?.workspace_id, job?.file_name])
 
-  useEffect(() => {
-    if (!job?.project_id || !job?.workspace_id) return
-    return onAppEvent('queue:changed', () => {
-      QueueApi.listJobsByWorkspace({ projectID: job.project_id, workspaceID: job.workspace_id })
-        .then(list => {
-          const updated = (list || []).find(j => j.id === id)
-          if (updated) setJob(updated)
-        })
-        .catch(() => {})
-    })
-  }, [id, job?.project_id, job?.workspace_id])
+  const reload = useCallback(() => {
+    QueueApi.getJob({ id }).then(j => { if (j) setJob(j) }).catch(() => {})
+  }, [id])
+
+  useEffect(() => onAppEvent('queue:changed', reload), [reload])
+
+  // 終わるまで status は空。その間だけ、このジョブの進捗を取る
+  const queueItem = useQueueItem(id, !!job && !job.status, reload)
 
   const handleDataStatusChanged = (next) => {
     setJob(prev => ({ ...prev, data_status: next }))
@@ -126,7 +124,7 @@ function JobPage({ job: initialJob, jobID: propJobID, navigate, backPage, backPa
           />
         )}
         {tab === 'render' && (
-          <RenderResultTab job={job} role={fileRole} />
+          <RenderResultTab job={job} queueItem={queueItem} role={fileRole} />
         )}
         {tab === 'data' && (
           <DataViewTab job={job} role={fileRole} />
