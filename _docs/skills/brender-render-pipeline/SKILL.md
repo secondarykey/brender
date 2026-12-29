@@ -32,6 +32,11 @@ Queue/Job のステータス一覧・データモデルは Skill `brender-data-m
 
 **パス解決** (`thumbnailPath`): サムネイル種別（プロジェクト/ファイル/ワークスペース）ごとの `thumbnail.jpg` のパスを返す共通ヘルパー。無ければ完了ジョブ出力から生成する。取得・設定（`Set*From*` の元の画像）・HTTP 配信で共用する。
 
+**書き込みと排他**: ジョブが終わると、ワークスペースの一覧とパネルなどが同じサムネイルを同時に取りに来る。`thumbnail.jpg` は「有れば完成している」とみなされるので、直接書かない。
+- 無いときに作るのは `ensureThumbnail`、設定で置き換えるのは `saveThumbnail`。どちらもパスごとのロック（`lockThumbnail`）を取る。同時に来た分は最初の1つが作り、ほかは待って使う
+- `writeJPEG` が一時ファイル（`thumbnail-*.tmp`）に書き終えてから置き換える。Windows では読んでいる間は置き換えられないので、少し待ってやり直す
+- `thumbnailRef` の base64 の読み取りも同じロックを取る（置き換えの瞬間は開けない）
+
 **返す形は2つ。決めるのは `thumbnailRef` だけ**（呼び出し元で分けない。サービスに分かれ道を書かない）:
 - `GetFileThumbnail` / `GetProjectThumbnail` / `GetWorkspaceThumbnail`（ctx で権限を見る）と `Set*Thumbnail*` は、どれも最後に `thumbnailRef(ctx, path, ...)` を通す
 - **base64**（ウィンドウ。`api.FromBrowser(ctx)` が false）: `imageToBase64` でデータURIを返す。
