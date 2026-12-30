@@ -64,6 +64,10 @@ ID・出力先・重複チェック・`schedule()` は `enqueueJob(ctx, job)` �
 - 断るもの: runner 未満・終わっていない・ワークスペースが無い・使った Blender の登録が無い・シーンが .blend に無い・同じワークスペースのジョブがキューにある
 - 写す項目は `copyJobSettings()`（起動時のリカバリと共用）。`Job` にレンダリングの設定の項目を足したら、ここにも足す
 
+**サンプル数の確認** (`exec.CheckSamples`):
+- Workbench のサンプル数は決まった値（5・8・11・16・32）しか使えず、ほかの値は Python の `TypeError` になる。`enqueueJob()` が `Samples` と `SamplesList` を確かめ、使えない値があれば投入の前に断る（通常・Test・サンプル比較・再実行のどれも通る）
+- サンプル比較の画面の既定のリストは、実際に使われるエンジンで変わる（`workspaceForm.js` の `effectiveEngine`・`defaultSamplesList`）。使える値を変えるときは両方を直す
+
 **同時実行制御**:
 - `getMaxConcurrentJobs()` が `model.GetEnv().MaxConcurrentJobs` を読む（デフォルト 1、0 以下も 1 扱い）。設定画面の Blender タブで変更可能。
 - **キューを起動する入口は `schedule()` だけ**。実行上限の空きの数だけ、待ち（`waiting`/`recovering`）を古い順（キュー ID = UUID v7 の順）に `MarkQueueStarting()`（DB で status を running に変更）してから、`scheduleMu` を放して `go runQueue()`（= `dispatchQueue`。テストで差し替える）で起動する。`shuttingDown` 中は何もしない
@@ -77,6 +81,13 @@ ID・出力先・重複チェック・`schedule()` は `enqueueJob(ctx, job)` �
 3. `b.RunWithPID()` で Blender 起動
 4. `model.UpdateQueueRunning(id, pid)` で PID・開始時刻を記録
 5. `errCh` から完了を待ち、`finishJob()` を呼ぶ
+
+サンプル比較（`executeSamplesComparison`）も流れは同じ。違いは、`-P` のスクリプト（`samples_comparison.tmpl`）の中で値ごとに `bpy.ops.render.render()` を呼ぶこと。`-S` は渡さないので、`scene=` でシーンを渡す（渡さないと、.blend を保存したときに開いていたシーンが別の場所に出力され、ジョブは画像なしで成功になる）。
+
+**スクリプトのエラー**: Blender は `-P` のスクリプトが Python のエラーで落ちても終了コード 0 で終わり、通常のレンダリングはそのまま続く。
+- ジョブの実行では `b.ExitOnScriptError` を立てる（`--python-exit-code 1` が `-P` より前に入る。引数は順に処理されるので、後ろに置くと効かない）。落ちたジョブは `error` になる
+- 理由は `exec.ScriptErrorWriter` が標準エラー出力の Traceback から拾い、`Job.ErrorMsg` に「スクリプトのエラー: TypeError: ...」と残す。アドオンも Traceback を出すので、渡したスクリプトのファイル名が出てくるものだけを見る
+- `RunTool()` では立てない（取れた結果で成否を決めている）
 
 `finishJob()` は完了時に `dirSize()` で出力ディレクトリ容量を計算して `Job.DiskSize` に保存、Queue レコードを削除後 `schedule()` → `notifyQueueChanged()` を呼ぶ。`shuttingDown` が立っているときは何もせずに戻る（Queue を `running` のまま残し、次回起動時のリカバリに任せる）。
 

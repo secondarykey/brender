@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/secondarykey/brender/code"
+	"github.com/secondarykey/brender/exec"
 	"github.com/secondarykey/brender/log"
 	"github.com/secondarykey/brender/model"
 	"golang.org/x/xerrors"
@@ -199,6 +200,15 @@ func enqueuePreview(ctx context.Context, projectID, workspaceID string, preview 
 // enqueueJob はジョブを新しい ID・出力先で作り、キューに入れる。投入の入口はどれも最後にここを通る。
 // job は設定だけを入れて渡す（ID・OutputDir・EnqueuedAt はここで決める）。権限は呼び出し側で確かめておく。
 func enqueueJob(ctx context.Context, job *model.Job) (*model.Queue, error) {
+	// エンジンで使えないサンプル数は、Blender を動かす前に断る
+	samples := exec.ParseSamplesList(job.SamplesList)
+	if job.Samples > 0 {
+		samples = append(samples, job.Samples)
+	}
+	if err := exec.CheckSamples(job.Engine, samples...); err != nil {
+		return nil, err
+	}
+
 	// 重複チェックからキュー作成までを直列化し、二重投入を防ぐ
 	enqueueMu.Lock()
 	defer enqueueMu.Unlock()

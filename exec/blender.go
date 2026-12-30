@@ -33,6 +33,10 @@ type Blender struct {
 	Skip      int
 	RunScript string // レンダリング実行時に渡す Python スクリプト（-P）
 
+	// ExitOnScriptError を立てると、-P のスクリプトが Python のエラーで落ちたときに Blender が非 0 で終わる。
+	// 立てないと、スクリプトが途中で落ちても終了コードは 0 のまま（レンダリングもそのまま続く）。
+	ExitOnScriptError bool
+
 	Tool Tool
 }
 
@@ -136,6 +140,11 @@ func (b *Blender) createArguments() []string {
 	args = append(args, "-b")
 	if b.File != "" {
 		args = append(args, b.File)
+	}
+
+	// 引数は順に処理されるので、-P より前に置く
+	if b.ExitOnScriptError && (b.Python != "" || b.RunScript != "") {
+		args = append(args, "--python-exit-code", "1")
 	}
 
 	if b.Python != "" {
