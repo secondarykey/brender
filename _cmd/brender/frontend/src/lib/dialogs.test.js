@@ -59,6 +59,20 @@ describe('dialogs', () => {
     }))
   })
 
+  it('開いている間の 2 回目は開かずに空文字を返し、閉じたらまた開ける', async () => {
+    let close
+    Dialogs.OpenFile.mockReturnValueOnce(new Promise(resolve => { close = resolve }))
+    const first = openFile()
+    await expect(openDirectory()).resolves.toBe('')
+    await expect(saveFile()).resolves.toBe('')
+    expect(Dialogs.OpenFile).toHaveBeenCalledTimes(1)
+    expect(Dialogs.SaveFile).not.toHaveBeenCalled()
+    close('C:\\a.blend')
+    await expect(first).resolves.toBe('C:\\a.blend')
+    Dialogs.OpenFile.mockResolvedValue('C:\\b.blend')
+    await expect(openFile()).resolves.toBe('C:\\b.blend')
+  })
+
   it('isDialogCancelled は文字列のエラーも見分ける', () => {
     expect(isDialogCancelled('cancelled by user')).toBe(true)
     expect(isDialogCancelled(new Error('other'))).toBe(false)
