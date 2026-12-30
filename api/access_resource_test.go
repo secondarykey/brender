@@ -84,8 +84,14 @@ func TestResourceFunctionsDenyWithoutRole(t *testing.T) {
 	sp, sf, sw := fx.sharedPrj, fx.sharedFil, fx.sharedWs
 	hiddenImage := filepath.Join(fx.workDir, hp, hf, hw, "job", "frame_0001.png")
 
+	hiddenJob := createDoneJob(t, &model.Job{ProjectID: hp, ProjectFileID: hf, WorkspaceID: hw}).ID
+	sharedJob := createDoneJob(t, &model.Job{ProjectID: sp, ProjectFileID: sf, WorkspaceID: sw}).ID
+	oldJob := createDoneJob(t, &model.Job{ProjectID: hp, WorkspaceID: hw}).ID // ファイルの記録が無い古いジョブ
+
 	denied := map[string]func() error{
 		// 見られないもの
+		"RerunJob":               func() error { _, err := RerunJob(ctx, hiddenJob); return err },
+		"RerunJob(old)":          func() error { _, err := RerunJob(ctx, oldJob); return err },
 		"PreviewRender":          func() error { _, err := PreviewRender(ctx, hp, hw); return err },
 		"EnqueueWithPreview":     func() error { _, err := EnqueueWithPreview(ctx, hp, hw, &RenderPreview{}); return err },
 		"GetScenes":              func() error { _, err := GetScenes(ctx, 0, hf); return err },
@@ -103,6 +109,7 @@ func TestResourceFunctionsDenyWithoutRole(t *testing.T) {
 		"GetWorkspaceThumbnail":  func() error { _, err := GetWorkspaceThumbnail(ctx, hp, hf, hw); return err },
 
 		// 見られるが変えられないもの（viewer）
+		"RerunJob(viewer)":      func() error { _, err := RerunJob(ctx, sharedJob); return err },
 		"PreviewRender(viewer)": func() error { _, err := PreviewRender(ctx, sp, sw); return err },
 		"SetProjectThumbnail":   func() error { _, err := SetProjectThumbnail(ctx, sp, "x.png"); return err },
 		"SetFileThumbnail":      func() error { _, err := SetFileThumbnail(ctx, sp, sf, "x.png"); return err },

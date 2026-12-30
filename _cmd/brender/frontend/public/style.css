@@ -1878,6 +1878,7 @@ textarea.form-input {
 .queue-table td.col-datetime,
 .queue-table td.col-duration,
 .queue-table td.col-action   { text-align: center; }
+.queue-table td .btn         { white-space: nowrap; }
 .queue-table tr.row-running td { background: rgba(74,124,220,0.05); }
 .queue-table tr.row-error td   { background: rgba(220,74,74,0.05); }
 .queue-id      { color: rgba(var(--fg),0.35); font-size: 0.8rem; }

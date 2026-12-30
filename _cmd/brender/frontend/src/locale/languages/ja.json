@@ -285,7 +285,10 @@
     "secondsPerFrame": "秒/f",
     "samplesComparison": "サンプル比較 ({{total}}種)",
     "clearFinished": "完了分を消す",
-    "clearFinishedTitle": "終わったジョブをこの一覧から消します（実行履歴と出力は残ります）"
+    "clearFinishedTitle": "終わったジョブをこの一覧から消します（実行履歴と出力は残ります）",
+    "rerun": "再実行",
+    "rerunTitle": "このジョブと同じ設定で、もう一度キューに入れます",
+    "rerunDone": "キューに入れました"
   },
   "jobManagement": {
     "totalJobs": "全{{count}}件",

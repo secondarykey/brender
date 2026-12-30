@@ -47,15 +47,22 @@ Queue/Job のステータス一覧・データモデルは Skill `brender-data-m
 
 ## Async rendering flow (`api/queue*.go`・`api/schedule.go`)
 
-ファイルの分け方: 一覧・キャンセルは `queue.go`、設定の解決と確認（`RenderPreview`・`fileOverrides`・`resolveRenderBase`・`PreviewRender`）は `queue_preview.go`、投入は `queue_enqueue.go`、実行と終了（`executeQueue`・`finishJob`・`applyAutoLock`）は `queue_run.go`、起動の判定（`schedule`・`runQueue`）は `schedule.go`、Blender の kill と `shuttingDown` は `queue_process.go`、起動時のリカバリは `queue_recover.go`。ジョブの側は、一覧・更新・削除・ロックが `job.go`、出力ファイル（画像・zip・ログ・削除）が `job_files.go`、出力データの掃除と容量の実測が `job_clean.go`（動画作成は `movie.go`）。
+ファイルの分け方: 一覧・キャンセルは `queue.go`、設定の解決と確認（`RenderPreview`・`fileOverrides`・`resolveRenderBase`・`PreviewRender`）は `queue_preview.go`、投入は `queue_enqueue.go`、終わったジョブの再実行は `queue_rerun.go`、実行と終了（`executeQueue`・`finishJob`・`applyAutoLock`）は `queue_run.go`、起動の判定（`schedule`・`runQueue`）は `schedule.go`、Blender の kill と `shuttingDown` は `queue_process.go`、起動時のリカバリは `queue_recover.go`。ジョブの側は、一覧・更新・削除・ロックが `job.go`、出力ファイル（画像・zip・ログ・削除）が `job_files.go`、出力データの掃除と容量の実測が `job_clean.go`（動画作成は `movie.go`）。
 
-`Enqueue()` → `PreviewRender()` でパラメータ解決 → `enqueuePreview()` でジョブ作成・キュー投入。
+`Enqueue()` → `PreviewRender()` でパラメータ解決 → `enqueuePreview()` → `enqueueJob()` でジョブ作成・キュー投入。
+ID・出力先・重複チェック・`schedule()` は `enqueueJob(ctx, job)` に集めてある。投入の入口（通常・Test・サンプル比較・再実行）を足すときも、設定だけを入れた `Job` を作ってこれに渡す。
 画面の確認ダイアログからは `PreviewRender()` → `EnqueueWithPreview(preview)`。`preview` は画面から戻ってくるので信用せず、サーバで `PreviewRender()` し直して確認した内容（`sameRenderSettings`）と違えば `ErrPreviewChanged` で断り、サーバで作った方で `enqueuePreview()` する（Skill `brender-access-control`）。
 スクリプトのテンプレート（`exec/_assets/*.tmpl`）へ文字列を埋めるときは `{{ py .X }}` を使う（シーン名・カメラ名で Python を差し込まれないように）。
 
 **パラメータ解決** (`resolveRenderBase` / `fileOverrides`):
 - Blender/シーン/エンジン/カメラの解決は「固定フラグ付きファイル指定 → 呼び出し側の指定（ワークスペース or テスト params）→ ファイル指定 → シーンのデフォルト」の優先順位。
 - このフォールバックは `resolveRenderBase()` に集約されており、`PreviewRender()` と `TestEnqueue()` が共用する（`fileOverrides` がファイルの固定フラグ+値を保持し、`resolveScene/Engine/Camera/BlenderID` メソッドで各項目を解決）。優先順位を変える場合はここ一箇所を直す。
+
+**再実行** (`RerunJob`。サービスは `Queue.Rerun`、画面はキュー画面の「キュー」「実行履歴」の「再実行」):
+- 終わったジョブに**残っている設定**で新しいジョブを作る。ワークスペース・ファイルの今の設定（固定フラグを含む）は使わないので `resolveRenderBase()` は通さない。確認ダイアログも出さない
+- .blend は今のファイルを読む（場所も `ProjectFile` の今のパス）。もとのジョブと出力には触らない
+- 断るもの: runner 未満・終わっていない・ワークスペースが無い・使った Blender の登録が無い・シーンが .blend に無い・同じワークスペースのジョブがキューにある
+- 写す項目は `copyJobSettings()`（起動時のリカバリと共用）。`Job` にレンダリングの設定の項目を足したら、ここにも足す
 
 **同時実行制御**:
 - `getMaxConcurrentJobs()` が `model.GetEnv().MaxConcurrentJobs` を読む（デフォルト 1、0 以下も 1 扱い）。設定画面の Blender タブで変更可能。

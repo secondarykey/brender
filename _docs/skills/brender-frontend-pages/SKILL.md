@@ -96,6 +96,7 @@ App.jsx
       終わっていない間は、レンダリング結果にそのジョブの進捗を出す（job/JobProgress）
     QueuePage              (/queue)
       tabs: キュー（waiting/running 一覧、登録順昇順。見ている間に終わったものも残る） / 実行履歴
+      終わったジョブの行には、どちらのタブにも「再実行」（そのときの設定で投入。タブは移らずトーストで知らせる）
     SettingsPage           (/settings)
       tabs: 環境 / Blender
 ```

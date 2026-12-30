@@ -17,7 +17,7 @@ vi.hoisted(() => {
 })
 
 vi.mock('../../lib/api/_client', () => ({ isWails: () => false }))
-vi.mock('../../lib/api', () => ({ QueueApi: { listItems: vi.fn(), getJob: vi.fn(), cancel: vi.fn() } }))
+vi.mock('../../lib/api', () => ({ QueueApi: { listItems: vi.fn(), getJob: vi.fn(), cancel: vi.fn(), rerun: vi.fn(), listJobsPaged: vi.fn() } }))
 vi.mock('../../components/SystemStats', () => ({ default: () => null }))
 vi.mock('../../components/JobDetailDialog', () => ({ default: () => null }))
 
@@ -27,7 +27,8 @@ vi.mock('../../lib/appEvents', () => ({
 }))
 
 const showError = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/toast', () => ({ useMessage: () => ({ showError }) }))
+const showToast = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/toast', () => ({ useMessage: () => ({ showError }), useToast: () => ({ showToast }) }))
 
 const item = (id, status = 'waiting') => ({ id, name: `job-${id}`, status, start_frame: 1, end_frame: 10, now_frame: 0 })
 const done = (id, over) => ({ id, name: `job-${id}`, status: 'completed', data_status: 2,
@@ -60,7 +61,7 @@ describe('QueuePage で見ている間に終わったジョブ', () => {
     expect(names()).toEqual(['job-1', 'job-2'])
     expect(within(row('job-1')).getByText('Completed')).toBeInTheDocument()
     expect(within(row('job-1')).getByText('2m5s')).toBeInTheDocument()
-    expect(within(row('job-1')).getAllByRole('button')).toHaveLength(1) // キャンセルは出さない
+    expect(within(row('job-1')).getAllByRole('button').map(b => b.textContent)).toEqual(['job-1', 'queue.rerun']) // キャンセルは出さない
 
     fireEvent.click(screen.getByRole('button', { name: 'job-1' }))
     expect(navigate).toHaveBeenCalledWith('job', expect.objectContaining({
@@ -114,5 +115,44 @@ describe('QueuePage で見ている間に終わったジョブ', () => {
     await act(async () => late([item('1', 'running')]))
     expect(names()).toEqual(['job-1'])
     expect(within(row('job-1')).getByText('Completed')).toBeInTheDocument()
+  })
+})
+
+describe('終わったジョブの再実行', () => {
+  const rerunIn = name => within(row(name)).queryByRole('button', { name: 'queue.rerun' })
+
+  it('キューの終わった行から、確認なしで投入する', async () => {
+    QueueApi.rerun.mockResolvedValue({ id: '9' })
+    await open([item('1', 'running'), item('2')])
+    expect(rerunIn('job-1')).toBeNull() // 終わるまでは出さない
+    QueueApi.listItems.mockResolvedValue([item('2', 'running')])
+    await changed()
+
+    await act(async () => fireEvent.click(rerunIn('job-1')))
+    expect(QueueApi.rerun).toHaveBeenCalledWith({ id: '1' })
+    expect(showToast).toHaveBeenCalled()
+  })
+
+  it('実行できない人には出さない', async () => {
+    await open([{ ...item('1', 'running'), can_cancel: false }])
+    QueueApi.listItems.mockResolvedValue([])
+    await changed()
+    expect(rerunIn('job-1')).toBeNull()
+  })
+
+  it('実行履歴では、終わっていて実行できるジョブにだけ出し、失敗は知らせる', async () => {
+    QueueApi.listJobsPaged.mockResolvedValue({ total: 3, jobs: [
+      done('1', { can_run: true }), done('2', { can_run: false }), done('3', { can_run: true, status: '' }),
+    ] })
+    QueueApi.rerun.mockRejectedValue(new Error('already queued'))
+    await open([])
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'tabs.history' })))
+    expect(rerunIn('job-2')).toBeNull()
+    expect(rerunIn('job-3')).toBeNull()
+
+    await act(async () => fireEvent.click(rerunIn('job-1')))
+    expect(QueueApi.rerun).toHaveBeenCalledWith({ id: '1' })
+    expect(showError).toHaveBeenLastCalledWith('Error: already queued')
+    expect(rerunIn('job-1')).toBeEnabled()
   })
 })
