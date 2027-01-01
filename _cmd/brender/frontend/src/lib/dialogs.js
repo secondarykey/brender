@@ -13,12 +13,20 @@ export function isDialogCancelled(err) {
   return String(err?.message ?? err).includes(CANCELLED_MSG)
 }
 
+// ダイアログを開いているか。親のウィンドウはフロントから呼べば自動で付き、出ている間は操作できないが、
+// 押してから出るまでの連打は止まらない。その間の 2 回目は開かず、取り消しと同じ '' を返す。
+let opening = false
+
 async function pathOf(open) {
+  if (opening) return ''
+  opening = true
   try {
     return (await open()) || ''
   } catch (err) {
     if (isDialogCancelled(err)) return ''
     throw err
+  } finally {
+    opening = false
   }
 }
 

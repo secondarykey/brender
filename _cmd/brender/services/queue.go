@@ -40,6 +40,11 @@ func (s *Queue) SamplesComparisonEnqueue(ctx context.Context, projectID string, 
 	return api.SamplesComparisonEnqueue(ctx, projectID, workspaceID, sampleCounts, frame)
 }
 
+// Rerun は終わったジョブを、そのときの設定でもう一度キューに入れる。
+func (s *Queue) Rerun(ctx context.Context, id string) (*model.Queue, error) {
+	return api.RerunJob(ctx, id)
+}
+
 // List は全員に全部のキューを返す。キューは利用者みんなで分け合うもので、
 // ListItems（キューの画面）も権限で絞らずに全部見せている（取り消せるかは CanCancel で示す）。
 func (s *Queue) List(ctx context.Context) ([]*model.Queue, error) {

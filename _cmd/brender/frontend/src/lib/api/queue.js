@@ -27,6 +27,12 @@ export const QueueApi = {
   samplesComparisonEnqueue: ({ projectID, workspaceID, sampleCounts, frame }) =>
     svc().then(s => s.SamplesComparisonEnqueue(projectID, workspaceID, sampleCounts, frame)),
 
+  /** 終わったジョブを、そのときの設定でもう一度キューに追加
+   * @param {{ id: string }} args
+   */
+  rerun: ({ id }) =>
+    svc().then(s => s.Rerun(id)),
+
   /** 実行中キュー一覧を取得 */
   list: () =>
     svc().then(s => s.List()),

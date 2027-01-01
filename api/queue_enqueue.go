@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/secondarykey/brender/code"
+	"github.com/secondarykey/brender/exec"
 	"github.com/secondarykey/brender/log"
 	"github.com/secondarykey/brender/model"
 	"golang.org/x/xerrors"
@@ -171,45 +172,13 @@ func enqueuePreview(ctx context.Context, projectID, workspaceID string, preview 
 		return nil, err
 	}
 
-	// 重複チェックからキュー作成までを直列化し、二重投入を防ぐ
-	enqueueMu.Lock()
-	defer enqueueMu.Unlock()
-
-	// 出力先は移動中でないことを確かめてから読む（読んだあとに移動が終わると旧パスに出力してしまう）
-	baseDir, err := writableProjectBaseDir(projectID)
-	if err != nil {
-		return nil, err
-	}
-
-	exists, err := model.ExistsQueueByWorkspace(projectID, workspaceID)
-	if err != nil {
-		return nil, xerrors.Errorf("ExistsQueueByWorkspace: %w", err)
-	}
-	if exists {
-		return nil, xerrors.New("同一ワークスペースのジョブがすでにキューに存在します")
-	}
-
-	id, err := model.NewQueueID()
-	if err != nil {
-		return nil, xerrors.Errorf("NewQueueID: %w", err)
-	}
-
-	outputDir := filepath.Join(baseDir, projectID, preview.ProjectFileID, workspaceID, id)
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		return nil, xerrors.Errorf("MkdirAll: %w", err)
-	}
-
-	now := time.Now()
-
 	job := &model.Job{
-		ID:            id,
 		Name:          fmt.Sprintf("%s(%d-%d)", jobName(preview.ProjectFileID, preview.WorkspaceName), preview.StartFrame, preview.EndFrame),
 		ProjectID:     projectID,
 		WorkspaceID:   workspaceID,
 		ProjectFileID: preview.ProjectFileID,
 		BlenderPath:   preview.BlenderPath,
 		BlenderFile:   preview.BlenderFile,
-		OutputDir:     outputDir,
 		Scene:         preview.Scene,
 		Engine:        preview.Engine,
 		StartFrame:    preview.StartFrame,
@@ -224,28 +193,74 @@ func enqueuePreview(ctx context.Context, projectID, workspaceID string, preview 
 		BlenderFormat: resolveBlenderFormat(preview.OutputFormat),
 		FPS:           preview.FPS,
 		JobType:       preview.JobType,
-		EnqueuedAt:    &now,
 	}
+	return enqueueJob(ctx, job)
+}
+
+// enqueueJob はジョブを新しい ID・出力先で作り、キューに入れる。投入の入口はどれも最後にここを通る。
+// job は設定だけを入れて渡す（ID・OutputDir・EnqueuedAt はここで決める）。権限は呼び出し側で確かめておく。
+func enqueueJob(ctx context.Context, job *model.Job) (*model.Queue, error) {
+	// エンジンで使えないサンプル数は、Blender を動かす前に断る
+	samples := exec.ParseSamplesList(job.SamplesList)
+	if job.Samples > 0 {
+		samples = append(samples, job.Samples)
+	}
+	if err := exec.CheckSamples(job.Engine, samples...); err != nil {
+		return nil, err
+	}
+
+	// 重複チェックからキュー作成までを直列化し、二重投入を防ぐ
+	enqueueMu.Lock()
+	defer enqueueMu.Unlock()
+
+	// 出力先は移動中でないことを確かめてから読む（読んだあとに移動が終わると旧パスに出力してしまう）
+	baseDir, err := writableProjectBaseDir(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+
+	exists, err := model.ExistsQueueByWorkspace(job.ProjectID, job.WorkspaceID)
+	if err != nil {
+		return nil, xerrors.Errorf("ExistsQueueByWorkspace: %w", err)
+	}
+	if exists {
+		return nil, xerrors.New("同一ワークスペースのジョブがすでにキューに存在します")
+	}
+
+	id, err := model.NewQueueID()
+	if err != nil {
+		return nil, xerrors.Errorf("NewQueueID: %w", err)
+	}
+
+	outputDir := filepath.Join(baseDir, job.ProjectID, job.ProjectFileID, job.WorkspaceID, id)
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return nil, xerrors.Errorf("MkdirAll: %w", err)
+	}
+
+	now := time.Now()
+	job.ID = id
+	job.OutputDir = outputDir
+	job.EnqueuedAt = &now
 	if err := model.CreateJob(ctx, job); err != nil {
 		return nil, xerrors.Errorf("CreateJob: %w", err)
 	}
 
-	if preview.JobType == model.JobTypeRender {
-		if err := model.UpdateWorkspaceProcessedAt(ctx, workspaceID, &now); err != nil {
+	if job.JobType == model.JobTypeRender {
+		if err := model.UpdateWorkspaceProcessedAt(ctx, job.WorkspaceID, &now); err != nil {
 			log.Errorf("UpdateWorkspaceProcessedAt: %v", err)
 		}
-		if err := model.UpdateProjectFileProcessedAt(ctx, preview.ProjectFileID, &now); err != nil {
+		if err := model.UpdateProjectFileProcessedAt(ctx, job.ProjectFileID, &now); err != nil {
 			log.Errorf("UpdateProjectFileProcessedAt: %v", err)
 		}
-		if err := model.UpdateProjectProcessedAt(ctx, projectID, &now); err != nil {
+		if err := model.UpdateProjectProcessedAt(ctx, job.ProjectID, &now); err != nil {
 			log.Errorf("UpdateProjectProcessedAt: %v", err)
 		}
 	}
 
 	q := &model.Queue{
 		ID:          id,
-		ProjectID:   projectID,
-		WorkspaceID: workspaceID,
+		ProjectID:   job.ProjectID,
+		WorkspaceID: job.WorkspaceID,
 		Status:      model.QueueWaiting,
 	}
 	if err := model.CreateQueue(ctx, q); err != nil {
@@ -293,45 +308,13 @@ func SamplesComparisonEnqueue(ctx context.Context, projectID, workspaceID string
 	}
 	samplesList := strings.Join(sampleStrs, ",")
 
-	// 重複チェックからキュー作成までを直列化し、二重投入を防ぐ
-	enqueueMu.Lock()
-	defer enqueueMu.Unlock()
-
-	// 出力先は移動中でないことを確かめてから読む（読んだあとに移動が終わると旧パスに出力してしまう）
-	baseDir, err := writableProjectBaseDir(projectID)
-	if err != nil {
-		return nil, err
-	}
-
-	exists, err := model.ExistsQueueByWorkspace(projectID, workspaceID)
-	if err != nil {
-		return nil, xerrors.Errorf("ExistsQueueByWorkspace: %w", err)
-	}
-	if exists {
-		return nil, xerrors.New("同一ワークスペースのジョブがすでにキューに存在します")
-	}
-
-	id, err := model.NewQueueID()
-	if err != nil {
-		return nil, xerrors.Errorf("NewQueueID: %w", err)
-	}
-
-	outputDir := filepath.Join(baseDir, projectID, preview.ProjectFileID, workspaceID, id)
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		return nil, xerrors.Errorf("MkdirAll: %w", err)
-	}
-
-	now := time.Now()
-
 	job := &model.Job{
-		ID:            id,
 		Name:          fmt.Sprintf("%s(Samples Comparison)", jobName(preview.ProjectFileID, preview.WorkspaceName)),
 		ProjectID:     projectID,
 		WorkspaceID:   workspaceID,
 		ProjectFileID: preview.ProjectFileID,
 		BlenderPath:   preview.BlenderPath,
 		BlenderFile:   preview.BlenderFile,
-		OutputDir:     outputDir,
 		Scene:         preview.Scene,
 		Engine:        preview.Engine,
 		StartFrame:    frame,
@@ -345,27 +328,8 @@ func SamplesComparisonEnqueue(ctx context.Context, projectID, workspaceID string
 		BlenderFormat: resolveBlenderFormat(preview.OutputFormat),
 		JobType:       model.JobTypeSamplesComparison,
 		SamplesList:   samplesList,
-		EnqueuedAt:    &now,
 	}
-	if err := model.CreateJob(ctx, job); err != nil {
-		return nil, xerrors.Errorf("CreateJob: %w", err)
-	}
-
-	q := &model.Queue{
-		ID:          id,
-		ProjectID:   projectID,
-		WorkspaceID: workspaceID,
-		Status:      model.QueueWaiting,
-	}
-	if err := model.CreateQueue(ctx, q); err != nil {
-		return nil, xerrors.Errorf("CreateQueue: %w", err)
-	}
-
-	// 待ちに入れてから起動の判断を schedule に任せる（空きがあっても先に待っているジョブを追い越さない）
-	schedule()
-	notifyQueueChanged()
-
-	return q, nil
+	return enqueueJob(ctx, job)
 }
 
 // resolveImageFormat は出力フォーマット code から ImageFormat を引く。

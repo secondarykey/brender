@@ -14,28 +14,23 @@ func ListJobsPaged(ctx context.Context, filter *model.JobFilter, page, pageSize 
 	if err != nil {
 		return nil, err
 	}
-	if fullAccess(ctx) {
-		for _, j := range result.Jobs {
-			j.HasFileAccess = true
+	full := fullAccess(ctx)
+	// ファイルIDごとの権限キャッシュ（同一ファイルの複数ジョブで重複チェック回避）
+	type access struct{ view, run bool }
+	cache := map[string]access{}
+	for _, j := range result.Jobs {
+		if full || j.ProjectFileID == "" {
+			j.HasFileAccess, j.CanRun = true, true
+			continue
 		}
-	} else {
-		userID := currentUser(ctx)
-		cache := map[string]bool{}
-		for _, j := range result.Jobs {
-			if j.ProjectFileID == "" {
-				j.HasFileAccess = true
-				continue
-			}
-			if v, ok := cache[j.ProjectFileID]; ok {
-				j.HasFileAccess = v
-				continue
-			}
-			ok, err := model.HasFileAccess(j.ProjectFileID, userID)
-			if err == nil {
-				j.HasFileAccess = ok
-			}
-			cache[j.ProjectFileID] = j.HasFileAccess
+		a, ok := cache[j.ProjectFileID]
+		if !ok {
+			// 確かめられなければ権限なしに倒す
+			a.view = requireFileAccess(ctx, j.ProjectFileID) == nil
+			a.run = requireFileRole(ctx, j.ProjectFileID, rolesRunnerUp...) == nil
+			cache[j.ProjectFileID] = a
 		}
+		j.HasFileAccess, j.CanRun = a.view, a.run
 	}
 	return result, nil
 }

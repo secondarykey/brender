@@ -9,7 +9,7 @@ import NoteSection from '../../../components/NoteSection'
 import FieldLabel from '../../../components/FieldLabel'
 import RenderConfirmDialog from '../../../components/RenderConfirmDialog'
 import { MdPlayArrow } from 'react-icons/md'
-import { formFromWorkspace, updateParams } from './workspaceForm'
+import { formFromWorkspace, updateParams, selectedScene, effectiveEngine } from './workspaceForm'
 import { useRenderOptions } from './useRenderOptions'
 import RenderSettingsFields from './RenderSettingsFields'
 import SamplesComparisonDialog from './SamplesComparisonDialog'
@@ -332,6 +332,7 @@ export default function WorkspaceSettingsForm({ projectID, projectName, fileID, 
         onClose={() => setSamplesOpen(false)}
         projectID={projectID}
         workspaceID={workspaceID}
+        engine={effectiveEngine(form, file, selectedScene(form, file, toolData))}
         initialFrame={samplesFrame}
         onEnqueued={() => navigate('queue')}
       />

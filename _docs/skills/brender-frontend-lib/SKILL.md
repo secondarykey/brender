@@ -76,6 +76,7 @@ OS のファイル・フォルダ選択と保存先の選択は `openFile(option
 
 - 取り消しはどの OS でも `''` が返る。呼ぶ側は `if (!path) return` だけにし、`catch` に来るのは本当の失敗だけ（`showError` に出してよい）
 - Windows だけ、Wails（v3.0.0）は取り消しを reject で返す（`cancelled by user`）。直接呼ぶと取り消しただけで画面にこの文言が出るので、ラッパで空文字に揃えている
+- 開いている間の 2 回目の呼び出しは開かずに `''` を返す（ダイアログが出る前の連打で 2 つ開かないように）。親のウィンドウは自動で付くので、`Detached: true` を渡さない
 - Wails を上げたら、Windows で一度ダイアログを取り消して文言が出ないか確かめる（文言が変わるとラッパが見分けられなくなる）
 
 ## 共通ダイアログ (`src/components/Dialog.jsx`, `ConfirmDialog.jsx`)

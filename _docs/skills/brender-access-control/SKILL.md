@@ -123,6 +123,7 @@ model.UserFromContext(ctx)       // ctx からユーザを取り出す
 
 **ジョブ履歴のファイルアクセス制御** (`QueuePage.jsx`, `JobManagement.jsx`):
 - `Job.HasFileAccess` (`gorm:"-"` フィールド) — `ListJobsPaged` で API 層がファイルID ごとにキャッシュして設定
+- `Job.CanRun`（同じく `ListJobsPaged` が設定。runner 以上）— 実行履歴の「再実行」を出すか。キュー側の行は `QueueItem.CanCancel`（同じ runner 以上）で決める
 - `has_file_access === false` のジョブ → 行クリック・ダイアログ・ナビゲーションを抑制、ファイル名をリンクではなく淡色テキストで表示
 
 ## ブラウザから呼ばれるサービスの守り
@@ -144,7 +145,7 @@ model.UserFromContext(ctx)       // ctx からユーザを取り出す
 
 | 操作 | 求める権限 |
 |---|---|
-| `PreviewRender`・`EnqueueWithPreview`・`TestEnqueue`・`SamplesComparisonEnqueue` | ファイルの runner 以上 |
+| `PreviewRender`・`EnqueueWithPreview`・`TestEnqueue`・`SamplesComparisonEnqueue`・`RerunJob` | ファイルの runner 以上 |
 | `GetScenes`・`GetCameras`・`GetToolData`・`GetFileTags`・権限の一覧（`ListFilePermissions`・`GetUserFileRole`） | ファイルの参照 |
 | `SetFileThumbnail`・`SetWorkspaceThumbnail`・`SetFileThumbnailFromWorkspace`・タグの付け外し（`AddTagToFile`・`RemoveTagFromFile`・`AssignTagByInput`） | ファイルの editor 以上 |
 | `SetProjectThumbnail`・`SetProjectThumbnailFromFile` | プロジェクトの owner・editor（後者はファイルの参照も） |

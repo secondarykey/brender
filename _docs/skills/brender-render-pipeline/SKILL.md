@@ -47,15 +47,26 @@ Queue/Job のステータス一覧・データモデルは Skill `brender-data-m
 
 ## Async rendering flow (`api/queue*.go`・`api/schedule.go`)
 
-ファイルの分け方: 一覧・キャンセルは `queue.go`、設定の解決と確認（`RenderPreview`・`fileOverrides`・`resolveRenderBase`・`PreviewRender`）は `queue_preview.go`、投入は `queue_enqueue.go`、実行と終了（`executeQueue`・`finishJob`・`applyAutoLock`）は `queue_run.go`、起動の判定（`schedule`・`runQueue`）は `schedule.go`、Blender の kill と `shuttingDown` は `queue_process.go`、起動時のリカバリは `queue_recover.go`。ジョブの側は、一覧・更新・削除・ロックが `job.go`、出力ファイル（画像・zip・ログ・削除）が `job_files.go`、出力データの掃除と容量の実測が `job_clean.go`（動画作成は `movie.go`）。
+ファイルの分け方: 一覧・キャンセルは `queue.go`、設定の解決と確認（`RenderPreview`・`fileOverrides`・`resolveRenderBase`・`PreviewRender`）は `queue_preview.go`、投入は `queue_enqueue.go`、終わったジョブの再実行は `queue_rerun.go`、実行と終了（`executeQueue`・`finishJob`・`applyAutoLock`）は `queue_run.go`、起動の判定（`schedule`・`runQueue`）は `schedule.go`、Blender の kill と `shuttingDown` は `queue_process.go`、起動時のリカバリは `queue_recover.go`。ジョブの側は、一覧・更新・削除・ロックが `job.go`、出力ファイル（画像・zip・ログ・削除）が `job_files.go`、出力データの掃除と容量の実測が `job_clean.go`（動画作成は `movie.go`）。
 
-`Enqueue()` → `PreviewRender()` でパラメータ解決 → `enqueuePreview()` でジョブ作成・キュー投入。
+`Enqueue()` → `PreviewRender()` でパラメータ解決 → `enqueuePreview()` → `enqueueJob()` でジョブ作成・キュー投入。
+ID・出力先・重複チェック・`schedule()` は `enqueueJob(ctx, job)` に集めてある。投入の入口（通常・Test・サンプル比較・再実行）を足すときも、設定だけを入れた `Job` を作ってこれに渡す。
 画面の確認ダイアログからは `PreviewRender()` → `EnqueueWithPreview(preview)`。`preview` は画面から戻ってくるので信用せず、サーバで `PreviewRender()` し直して確認した内容（`sameRenderSettings`）と違えば `ErrPreviewChanged` で断り、サーバで作った方で `enqueuePreview()` する（Skill `brender-access-control`）。
 スクリプトのテンプレート（`exec/_assets/*.tmpl`）へ文字列を埋めるときは `{{ py .X }}` を使う（シーン名・カメラ名で Python を差し込まれないように）。
 
 **パラメータ解決** (`resolveRenderBase` / `fileOverrides`):
 - Blender/シーン/エンジン/カメラの解決は「固定フラグ付きファイル指定 → 呼び出し側の指定（ワークスペース or テスト params）→ ファイル指定 → シーンのデフォルト」の優先順位。
 - このフォールバックは `resolveRenderBase()` に集約されており、`PreviewRender()` と `TestEnqueue()` が共用する（`fileOverrides` がファイルの固定フラグ+値を保持し、`resolveScene/Engine/Camera/BlenderID` メソッドで各項目を解決）。優先順位を変える場合はここ一箇所を直す。
+
+**再実行** (`RerunJob`。サービスは `Queue.Rerun`、画面はキュー画面の「キュー」「実行履歴」の「再実行」):
+- 終わったジョブに**残っている設定**で新しいジョブを作る。ワークスペース・ファイルの今の設定（固定フラグを含む）は使わないので `resolveRenderBase()` は通さない。確認ダイアログも出さない
+- .blend は今のファイルを読む（場所も `ProjectFile` の今のパス）。もとのジョブと出力には触らない
+- 断るもの: runner 未満・終わっていない・ワークスペースが無い・使った Blender の登録が無い・シーンが .blend に無い・同じワークスペースのジョブがキューにある
+- 写す項目は `copyJobSettings()`（起動時のリカバリと共用）。`Job` にレンダリングの設定の項目を足したら、ここにも足す
+
+**サンプル数の確認** (`exec.CheckSamples`):
+- Workbench のサンプル数は決まった値（5・8・11・16・32）しか使えず、ほかの値は Python の `TypeError` になる。`enqueueJob()` が `Samples` と `SamplesList` を確かめ、使えない値があれば投入の前に断る（通常・Test・サンプル比較・再実行のどれも通る）
+- サンプル比較の画面の既定のリストは、実際に使われるエンジンで変わる（`workspaceForm.js` の `effectiveEngine`・`defaultSamplesList`）。使える値を変えるときは両方を直す
 
 **同時実行制御**:
 - `getMaxConcurrentJobs()` が `model.GetEnv().MaxConcurrentJobs` を読む（デフォルト 1、0 以下も 1 扱い）。設定画面の Blender タブで変更可能。
@@ -70,6 +81,13 @@ Queue/Job のステータス一覧・データモデルは Skill `brender-data-m
 3. `b.RunWithPID()` で Blender 起動
 4. `model.UpdateQueueRunning(id, pid)` で PID・開始時刻を記録
 5. `errCh` から完了を待ち、`finishJob()` を呼ぶ
+
+サンプル比較（`executeSamplesComparison`）も流れは同じ。違いは、`-P` のスクリプト（`samples_comparison.tmpl`）の中で値ごとに `bpy.ops.render.render()` を呼ぶこと。`-S` は渡さないので、`scene=` でシーンを渡す（渡さないと、.blend を保存したときに開いていたシーンが別の場所に出力され、ジョブは画像なしで成功になる）。
+
+**スクリプトのエラー**: Blender は `-P` のスクリプトが Python のエラーで落ちても終了コード 0 で終わり、通常のレンダリングはそのまま続く。
+- ジョブの実行では `b.ExitOnScriptError` を立てる（`--python-exit-code 1` が `-P` より前に入る。引数は順に処理されるので、後ろに置くと効かない）。落ちたジョブは `error` になる
+- 理由は `exec.ScriptErrorWriter` が標準エラー出力の Traceback から拾い、`Job.ErrorMsg` に「スクリプトのエラー: TypeError: ...」と残す。アドオンも Traceback を出すので、渡したスクリプトのファイル名が出てくるものだけを見る
+- `RunTool()` では立てない（取れた結果で成否を決めている）
 
 `finishJob()` は完了時に `dirSize()` で出力ディレクトリ容量を計算して `Job.DiskSize` に保存、Queue レコードを削除後 `schedule()` → `notifyQueueChanged()` を呼ぶ。`shuttingDown` が立っているときは何もせずに戻る（Queue を `running` のまま残し、次回起動時のリカバリに任せる）。
 

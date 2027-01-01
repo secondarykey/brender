@@ -18,6 +18,27 @@ export function samplesForEngine(engine, samplesMap) {
   return 0
 }
 
+// フォームで選んでいるシーンの .blend の情報（無ければ開いているシーン）
+export function selectedScene(form, file, toolData) {
+  const active = toolData?.Scenes?.find(s => s.Active) || null
+  const name   = form.scene || file.scene || active?.Name || ''
+  return toolData?.Scenes?.find(s => s.Name === name) || active
+}
+
+// 実際に使われるエンジン（固定したファイルの指定 → ワークスペース → ファイル → シーンの値）
+export function effectiveEngine(form, file, sceneInfo) {
+  return file.engineFixed && file.engine
+    ? file.engine
+    : (form.engine || file.engine || sceneInfo?.Engine || '')
+}
+
+// サンプル比較の既定のリスト。Workbench は決まった値しか使えない（サーバの exec.CheckSamples が断る）
+export function defaultSamplesList(engine) {
+  return engine?.toUpperCase().includes('WORKBENCH')
+    ? '5,8,11,16,32'
+    : '2,4,8,16,32,64,128,256,512'
+}
+
 // サーバのワークスペースからフォームの値を作る
 export function formFromWorkspace(ws) {
   return {

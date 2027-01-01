@@ -48,6 +48,8 @@ func executeSamplesComparison(q *model.Queue, job *model.Job) {
 		return
 	}
 	b.Python = scriptPath
+	b.ExitOnScriptError = true
+	scriptErr := exec.NewScriptErrorWriter(scriptPath)
 
 	pw := exec.NewSamplesComparisonWriter(sampleList)
 	exec.RegisterProgress(q.ID, pw)
@@ -57,11 +59,11 @@ func executeSamplesComparison(q *model.Queue, job *model.Job) {
 	logFile, logErr := os.Create(logPath)
 	if logErr == nil {
 		b.Writer = io.MultiWriter(logFile, pw)
-		b.ErrorWriter = io.MultiWriter(logFile, pw)
+		b.ErrorWriter = io.MultiWriter(logFile, pw, scriptErr)
 		defer logFile.Close()
 	} else {
 		b.Writer = pw
-		b.ErrorWriter = pw
+		b.ErrorWriter = io.MultiWriter(pw, scriptErr)
 	}
 
 	pid, errCh, err := b.RunWithPID(context.Background())
@@ -81,10 +83,18 @@ func executeSamplesComparison(q *model.Queue, job *model.Job) {
 	blenderErr := <-errCh
 	diskSize := dirSize(job.OutputDir)
 	if blenderErr != nil {
-		finishJob(ctx, q.ID, false, blenderErr.Error(), diskSize)
+		finishJob(ctx, q.ID, false, blenderErrorMessage(blenderErr, scriptErr), diskSize)
 	} else {
 		finishJob(ctx, q.ID, true, "", diskSize)
 	}
+}
+
+// blenderErrorMessage はジョブに残すエラー文を返す。スクリプトのエラーならその内容、ほかは終了コードなど。
+func blenderErrorMessage(err error, scriptErr *exec.ScriptErrorWriter) string {
+	if msg := scriptErr.Error(); msg != "" {
+		return "スクリプトのエラー: " + msg
+	}
+	return err.Error()
 }
 
 func resolveBlenderPath(workspaceBlenderID, projectBlenderID uint) (string, error) {
@@ -171,6 +181,9 @@ func executeQueue(q *model.Queue, job *model.Job) {
 	} else {
 		log.Warnf("GetRunPythonFile error (rendering continues without script): %v", rsErr)
 	}
+	// 設定のスクリプトが落ちたら、違う設定のままレンダリングせずに失敗させる
+	b.ExitOnScriptError = true
+	scriptErr := exec.NewScriptErrorWriter(b.RunScript)
 
 	pw := exec.NewProcessingWriter(job.StartFrame, job.EndFrame)
 	exec.RegisterProgress(q.ID, pw)
@@ -180,11 +193,11 @@ func executeQueue(q *model.Queue, job *model.Job) {
 	logFile, logErr := os.Create(logPath)
 	if logErr == nil {
 		b.Writer = io.MultiWriter(logFile, pw)
-		b.ErrorWriter = io.MultiWriter(logFile, pw)
+		b.ErrorWriter = io.MultiWriter(logFile, pw, scriptErr)
 		defer logFile.Close()
 	} else {
 		b.Writer = pw
-		b.ErrorWriter = pw
+		b.ErrorWriter = io.MultiWriter(pw, scriptErr)
 	}
 
 	pid, errCh, err := b.RunWithPID(context.Background())
@@ -204,7 +217,7 @@ func executeQueue(q *model.Queue, job *model.Job) {
 	blenderErr := <-errCh
 	diskSize := dirSize(job.OutputDir)
 	if blenderErr != nil {
-		finishJob(ctx, q.ID, false, blenderErr.Error(), diskSize)
+		finishJob(ctx, q.ID, false, blenderErrorMessage(blenderErr, scriptErr), diskSize)
 	} else {
 		finishJob(ctx, q.ID, true, "", diskSize)
 	}

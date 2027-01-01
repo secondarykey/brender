@@ -285,7 +285,10 @@
     "secondsPerFrame": "s/f",
     "samplesComparison": "Samples Comparison ({{total}} types)",
     "clearFinished": "Clear Finished",
-    "clearFinishedTitle": "Remove finished jobs from this list (history and output are kept)"
+    "clearFinishedTitle": "Remove finished jobs from this list (history and output are kept)",
+    "rerun": "Rerun",
+    "rerunTitle": "Queue this job again with the same settings",
+    "rerunDone": "Added to the queue"
   },
   "jobManagement": {
     "totalJobs": "{{count}} jobs",
