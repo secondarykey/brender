@@ -1,7 +1,11 @@
 package exec
 
 import (
+	"slices"
+	"strconv"
 	"strings"
+
+	"golang.org/x/xerrors"
 )
 
 // エンジン種別の内部キー。EngineFlags() の判定ロジックと対応。
@@ -18,6 +22,31 @@ func EngineFlags(engine string) (isCycles, isEevee, isWorkbench bool) {
 	isEevee = strings.Contains(e, "EEVEE")
 	isWorkbench = strings.Contains(e, "WORKBENCH")
 	return
+}
+
+// workbenchSamples は Workbench で指定できるサンプル数（scene.display.render_aa の値のうち数のもの）。
+// ほかの値を渡すと Python の TypeError になる。画面の既定値（workspaceForm.js）もこれに合わせる。
+var workbenchSamples = []int{5, 8, 11, 16, 32}
+
+// CheckSamples は samples がどれも engine で使える値かを確かめる。
+func CheckSamples(engine string, samples ...int) error {
+	if _, _, isWorkbench := EngineFlags(engine); !isWorkbench {
+		return nil
+	}
+	var bad []string
+	for _, s := range samples {
+		if !slices.Contains(workbenchSamples, s) {
+			bad = append(bad, strconv.Itoa(s))
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	usable := make([]string, len(workbenchSamples))
+	for i, s := range workbenchSamples {
+		usable[i] = strconv.Itoa(s)
+	}
+	return xerrors.Errorf("Workbench で使えないサンプル数です: %s（使えるのは %s）", strings.Join(bad, ", "), strings.Join(usable, ", "))
 }
 
 /*

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { QueueApi } from '../../lib/api'
-import { useMessage } from '../../lib/toast'
+import { useMessage, useToast } from '../../lib/toast'
 import { onAppEvent } from '../../lib/appEvents'
 import JobDetailDialog from '../../components/JobDetailDialog'
 import ConfirmDialog from '../../components/ConfirmDialog'
@@ -16,6 +16,35 @@ import SystemStats from '../../components/SystemStats'
 function StatusBadge({ status }) {
   const { t } = useTranslation()
   return <span className={`status-badge status-${status}`}>{t(`status.${status}`)}</span>
+}
+
+// 終わったジョブを、そのときの設定でもう一度キューに入れる（ワークスペースの今の設定は使わない）。
+// 確認は挟まない。間違えたらキューからキャンセルできる。
+function RerunButton({ id }) {
+  const { t } = useTranslation()
+  const { showError } = useMessage()
+  const { showToast } = useToast()
+  const [busy, setBusy] = useState(false)
+
+  const handleClick = async (e) => {
+    e.stopPropagation() // 実行履歴は行のクリックで詳細を開く
+    setBusy(true)
+    showError('')
+    try {
+      await QueueApi.rerun({ id })
+      showToast(t('queue.rerunDone'))
+    } catch (err) {
+      showError(String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <button className="btn btn-run btn-sm" title={t('queue.rerunTitle')} onClick={handleClick} disabled={busy}>
+      {busy ? t('common.enqueueing') : t('queue.rerun')}
+    </button>
+  )
 }
 
 // 見ている間に終わったジョブの行。待っていた行の位置のまま、結果へ移れるようにする。
@@ -46,7 +75,9 @@ function FinishedRow({ entry: { item, job }, navigate }) {
       <td className="col-duration duration-cell">
         {job ? formatDuration(job.started_at, job.completed_at, t) : elapsed(item.started_at, t)}
       </td>
-      <td className="col-action"></td>
+      <td className="col-action">
+        {job?.status && item.can_cancel !== false && <RerunButton id={item.id} />}
+      </td>
     </tr>
   )
 }
@@ -242,6 +273,7 @@ function HistoryTab({ navigate }) {
                 <th className="col-c">{t('table.startedAt')}</th>
                 <th className="col-c">{t('table.completedAt')}</th>
                 <th className="col-r">{t('table.duration')}</th>
+                <th className="col-c"></th>
               </tr>
             </thead>
             <tbody>
@@ -280,6 +312,7 @@ function HistoryTab({ navigate }) {
                   <td className="col-c date-cell">{formatDateFull(j.started_at)}</td>
                   <td className="col-c date-cell">{formatDateFull(j.completed_at)}</td>
                   <td className="duration-cell">{formatDuration(j.started_at, j.completed_at, t)}</td>
+                  <td className="col-c">{j.status && j.can_run && <RerunButton id={j.id} />}</td>
                 </tr>
               )})}
             </tbody>

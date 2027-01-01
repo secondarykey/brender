@@ -68,32 +68,10 @@ func RecoverStaleQueues() {
 			continue
 		}
 
-		newJob := &model.Job{
-			ID:            newID,
-			Name:          oldJob.Name,
-			ProjectID:     oldJob.ProjectID,
-			WorkspaceID:   oldJob.WorkspaceID,
-			ProjectFileID: oldJob.ProjectFileID,
-			BlenderPath:   oldJob.BlenderPath,
-			BlenderFile:   oldJob.BlenderFile,
-			OutputDir:     newOutputDir,
-			Scene:         oldJob.Scene,
-			Engine:        oldJob.Engine,
-			StartFrame:    oldJob.StartFrame,
-			EndFrame:      oldJob.EndFrame,
-			FrameStep:     oldJob.FrameStep,
-			Thread:        oldJob.Thread,
-			Samples:       oldJob.Samples,
-			ResolutionX:   oldJob.ResolutionX,
-			ResolutionY:   oldJob.ResolutionY,
-			Camera:        oldJob.Camera,
-			OutputExt:     oldJob.OutputExt,
-			BlenderFormat: oldJob.BlenderFormat,
-			FPS:           oldJob.FPS,
-			JobType:       oldJob.JobType,
-			SamplesList:   oldJob.SamplesList,
-			EnqueuedAt:    &now,
-		}
+		newJob := copyJobSettings(oldJob)
+		newJob.ID = newID
+		newJob.OutputDir = newOutputDir
+		newJob.EnqueuedAt = &now
 		if err := model.CreateJob(ctx, newJob); err != nil {
 			log.Errorf("RecoverStaleQueues: CreateJob: %v", err)
 			continue

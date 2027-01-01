@@ -2,7 +2,7 @@ import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import FieldLabel from '../../../components/FieldLabel'
 import { MdSwapHoriz } from 'react-icons/md'
-import { isFrameDefault, isResolutionDefault, formatFps, samplesForEngine } from './workspaceForm'
+import { isFrameDefault, isResolutionDefault, formatFps, samplesForEngine, selectedScene, effectiveEngine } from './workspaceForm'
 
 // ── デフォルト値ヒント ────────────────────────────────────
 function DefaultTag({ value }) {
@@ -30,9 +30,8 @@ export default function RenderSettingsFields({ form, set, setForm, readOnly, opt
   const lastFrameSpec      = useRef(null) // OFF 直前のフレーム値を退避
   const lastResolutionSpec = useRef(null) // OFF 直前の解像度を退避
 
-  const activeScene        = toolData?.Scenes?.find(s => s.Active) || null
-  const effectiveSceneName = form.scene || file.scene || activeScene?.Name || ''
-  const sceneInfo          = toolData?.Scenes?.find(s => s.Name === effectiveSceneName) || activeScene
+  const activeScene = toolData?.Scenes?.find(s => s.Active) || null
+  const sceneInfo   = selectedScene(form, file, toolData)
   const allCameras = toolData?.Cameras || []
   const scenes     = toolData?.Scenes?.map(s => s.Name) || []
 
@@ -70,11 +69,8 @@ export default function RenderSettingsFields({ form, set, setForm, readOnly, opt
   const sceneDefault  = !file.sceneFixed && !form.scene ? (file.scene || activeScene?.Name || null) : null
   const cameraDefault = !file.cameraFixed && !form.camera && sceneInfo?.Camera ? sceneInfo.Camera : null
   const engineDefault = !form.engine ? (file.engine || sceneInfo?.Engine || null) : null
-  const effectiveEngine = file.engineFixed && file.engine
-    ? file.engine
-    : (form.engine || file.engine || sceneInfo?.Engine || '')
   const samplesDefault = form.samples === 0
-    ? samplesForEngine(effectiveEngine, sceneInfo?.Samples)
+    ? samplesForEngine(effectiveEngine(form, file, sceneInfo), sceneInfo?.Samples)
     : 0
   const resolutionDefault = !specifyResolution && sceneInfo?.X && sceneInfo?.Y
     ? `${sceneInfo.X} × ${sceneInfo.Y}`

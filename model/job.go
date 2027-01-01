@@ -72,6 +72,7 @@ type Job struct {
 	EnqueuedAt    *time.Time `json:"enqueued_at"` // キュー登録時刻
 	CreatedBy     string     `json:"created_by"`
 	HasFileAccess bool       `gorm:"-" json:"has_file_access"` // API 層で設定（DB 非保存）
+	CanRun        bool       `gorm:"-" json:"can_run"`         // 再実行できるか（runner 以上）。API 層で設定（DB 非保存）
 }
 
 func CreateJob(ctx context.Context, j *Job) error {

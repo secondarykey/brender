@@ -4,19 +4,22 @@ import { MdPlayArrow } from 'react-icons/md'
 import { QueueApi } from '../../../lib/api'
 import { useMessage } from '../../../lib/toast'
 import Dialog from '../../../components/Dialog'
-
-const DEFAULT_SAMPLES = '2,4,8,16,32,64,128,256,512'
+import { defaultSamplesList } from './workspaceForm'
 
 // サンプル数の比較の投入ダイアログ。1フレームを、指定したサンプル数ごとにレンダリングする。
 // 入力は閉じても残す（続けて試すときに打ち直さないように）。
+//   engine       … 実際に使われるエンジン（サンプル数の初期値が変わる）
 //   initialFrame … 開いたときのフレームの初期値（ワークスペースのフレーム範囲の中ほど）
 //   onEnqueued   … 投入できたとき
-export default function SamplesComparisonDialog({ open, onClose, projectID, workspaceID, initialFrame, onEnqueued }) {
+export default function SamplesComparisonDialog({ open, onClose, projectID, workspaceID, engine, initialFrame, onEnqueued }) {
   const { t } = useTranslation()
   const { showError } = useMessage()
-  const [listText, setListText]   = useState(DEFAULT_SAMPLES)
+  const [editedList, setEditedList] = useState(null) // null = 打ち替えていない（エンジンの既定値を出す）
   const [frame, setFrame]         = useState(initialFrame)
   const [enqueuing, setEnqueuing] = useState(false)
+
+  const defaultList = defaultSamplesList(engine)
+  const listText    = editedList ?? defaultList
 
   const handleEnqueue = async () => {
     showError('')
@@ -58,8 +61,8 @@ export default function SamplesComparisonDialog({ open, onClose, projectID, work
           className="form-input"
           style={{ width: '100%' }}
           value={listText}
-          onChange={e => setListText(e.target.value)}
-          placeholder={DEFAULT_SAMPLES}
+          onChange={e => setEditedList(e.target.value)}
+          placeholder={defaultList}
         />
         <span className="form-hint">{t('workspace.samplesListHint')}</span>
       </div>
